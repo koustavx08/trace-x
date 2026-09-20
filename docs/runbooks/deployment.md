@@ -183,14 +183,15 @@ vim docker/.env  # Fill in all production values
 cd apps/api && python scripts/validate_env.py && cd ../..  # verify before deploying
 
 # Obtain SSL certificates (Let's Encrypt)
-sudo apt install certbot
-sudo certbot certonly --standalone -d tracex.yourdomain.com
-# Certificates will be in /etc/letsencrypt/live/tracex.yourdomain.com/
-# Copy to docker/nginx/ssl/
-sudo cp /etc/letsencrypt/live/tracex.yourdomain.com/fullchain.pem docker/nginx/ssl/
-sudo cp /etc/letsencrypt/live/tracex.yourdomain.com/privkey.pem docker/nginx/ssl/
-sudo cp /etc/letsencrypt/live/tracex.yourdomain.com/chain.pem docker/nginx/ssl/
-sudo chown -R $USER:$USER docker/nginx/ssl/
+# No host certbot install and no copying of .pem files: the certbot service in
+# docker-compose.prod.yml owns issuance and renewal, writing into the
+# certbot_certs volume that nginx mounts read-only. Run the bootstrap ONCE.
+#
+# Requires TRACEX_DOMAIN and CERTBOT_EMAIL set in docker/.env (above), the
+# domain's DNS already pointing here, and ports 80/443 reachable from the
+# internet. Set CERTBOT_STAGING=1 first for a rehearsal against the staging CA
+# if you want to avoid production rate limits while shaking out the deploy.
+cd docker && ./nginx/init-letsencrypt.sh && cd ..
 
 # Start production stack
 docker-compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml up -d
@@ -246,26 +247,55 @@ docker exec tracex-redis-prod redis-cli ping
 
 ## SSL Certificate Management
 
-### Let's Encrypt Auto-Renewal
+Certificates live in the `certbot_certs` Docker volume, not on the host
+filesystem and not in `docker/nginx/ssl/` (that directory is no longer used).
+The domain is set in exactly one place — `TRACEX_DOMAIN` in `docker/.env` —
+and is substituted into the nginx config at container start.
+
+### First issuance
 
 ```bash
-# Test renewal
-sudo certbot renew --dry-run
-
-# Add cron job
-echo "0 3 * * * root certbot renew --quiet && cp /etc/letsencrypt/live/tracex.yourdomain.com/*.pem /path/to/trace-x/docker/nginx/ssl/ && docker-compose -f /path/to/trace-x/docker/docker-compose.yml -f /path/to/trace-x/docker/docker-compose.prod.yml restart nginx" | sudo tee /etc/cron.d/certbot-renew
+cd docker && ./nginx/init-letsencrypt.sh
 ```
 
-### Manual Certificate Update
+Run once per host. nginx cannot start without a certificate, but the ACME
+http-01 challenge needs nginx already serving `:80`; the script breaks that
+cycle with a throwaway self-signed certificate, starts nginx, obtains the real
+certificate over the working challenge path, and reloads. It is idempotent —
+re-running it with a valid certificate in place exits without contacting
+Let's Encrypt.
+
+### Auto-renewal
+
+No cron job is needed. The `certbot` service polls every 12h and renews when a
+certificate is within 30 days of expiry; `nginx` reloads every 6h to pick up
+whatever has been renewed. Both are `restart: unless-stopped`.
 
 ```bash
-# Copy new certificates
-sudo cp /etc/letsencrypt/live/tracex.yourdomain.com/fullchain.pem docker/nginx/ssl/
-sudo cp /etc/letsencrypt/live/tracex.yourdomain.com/privkey.pem docker/nginx/ssl/
-sudo cp /etc/letsencrypt/live/tracex.yourdomain.com/chain.pem docker/nginx/ssl/
+# Confirm renewal works without consuming a rate-limit slot
+docker-compose -f docker/docker-compose.prod.yml run --rm --entrypoint certbot   certbot renew --dry-run
 
-# Reload nginx
-docker-compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml restart nginx
+# Inspect current certificates and their expiry
+docker-compose -f docker/docker-compose.prod.yml run --rm --entrypoint certbot   certbot certificates
+
+# Renewal activity
+docker-compose -f docker/docker-compose.prod.yml logs certbot
+```
+
+### Forcing a reissue
+
+```bash
+docker-compose -f docker/docker-compose.prod.yml run --rm --entrypoint certbot certbot   certonly --webroot -w /var/www/certbot -d "$TRACEX_DOMAIN" --force-renewal
+docker-compose -f docker/docker-compose.prod.yml exec nginx nginx -s reload
+```
+
+### Changing the domain
+
+Update `TRACEX_DOMAIN` (and `CORS_ORIGINS`) in `docker/.env`, then re-run
+`./nginx/init-letsencrypt.sh` and recreate nginx so the config re-renders:
+
+```bash
+docker-compose -f docker/docker-compose.prod.yml up -d --force-recreate nginx
 ```
 
 ---

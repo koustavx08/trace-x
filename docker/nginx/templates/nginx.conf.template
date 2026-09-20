@@ -1,4 +1,11 @@
 # NGINX Main Configuration
+#
+# Rendered at container start by the nginx image's envsubst entrypoint:
+# this file is mounted at /etc/nginx/templates/nginx.conf.template and
+# written out to /etc/nginx/nginx.conf. Only ${TRACEX_*} variables are
+# substituted (NGINX_ENVSUBST_FILTER in docker-compose.prod.yml), so
+# nginx's own runtime variables -- $host, $scheme, $server_name and the
+# rest -- pass through untouched. Set TRACEX_DOMAIN in docker/.env.
 user nginx;
 worker_processes auto;
 error_log /var/log/nginx/error.log warn;
@@ -63,9 +70,12 @@ http {
     # HTTP to HTTPS redirect
     server {
         listen 80;
-        server_name tracex.yourdomain.com;
+        server_name ${TRACEX_DOMAIN};
 
-        # Allow ACME challenge for Let's Encrypt
+        # Allow ACME challenge for Let's Encrypt. certbot --webroot writes
+        # tokens to /var/www/certbot/.well-known/acme-challenge/ in the shared
+        # certbot_www volume; this must stay reachable over plain HTTP, above
+        # the HTTPS redirect below, or renewal fails.
         location /.well-known/acme-challenge/ {
             root /var/www/certbot;
         }
@@ -79,12 +89,14 @@ http {
     # HTTPS server
     server {
         listen 443 ssl http2;
-        server_name tracex.yourdomain.com;
+        server_name ${TRACEX_DOMAIN};
 
         # SSL Configuration
-        ssl_certificate /etc/nginx/ssl/fullchain.pem;
-        ssl_certificate_key /etc/nginx/ssl/privkey.pem;
-        ssl_trusted_certificate /etc/nginx/ssl/chain.pem;
+        # Issued into the certbot_certs volume by the certbot service; see
+        # docker/nginx/init-letsencrypt.sh for first issuance.
+        ssl_certificate /etc/letsencrypt/live/${TRACEX_DOMAIN}/fullchain.pem;
+        ssl_certificate_key /etc/letsencrypt/live/${TRACEX_DOMAIN}/privkey.pem;
+        ssl_trusted_certificate /etc/letsencrypt/live/${TRACEX_DOMAIN}/chain.pem;
 
         # SSL Security
         ssl_protocols TLSv1.2 TLSv1.3;

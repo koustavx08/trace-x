@@ -8,21 +8,59 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      # nginx.conf.template -> /etc/nginx/nginx.conf at container start.
+      # The filter confines substitution to TRACEX_* so nginx's own runtime
+      # variables ($host, $scheme, $server_name, ...) survive envsubst.
+      TRACEX_DOMAIN: ${TRACEX_DOMAIN:?TRACEX_DOMAIN must be set in docker/.env}
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+      NGINX_ENVSUBST_FILTER: "^TRACEX_"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/ssl:/etc/nginx/ssl:ro
+      - ./nginx/templates:/etc/nginx/templates:ro
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - certbot_certs:/etc/letsencrypt:ro
+      - certbot_www:/var/www/certbot
     depends_on:
       - frontend
       - backend
     networks:
       - tracex-network
     restart: unless-stopped
+    # Pick up renewed certificates without a restart: reload every 6h (certbot
+    # renews well before expiry, so this cadence is comfortably frequent).
+    #
+    # The reload loop is backgrounded and then /docker-entrypoint.sh is exec'd
+    # explicitly with "nginx" as its first argument. That matters: the nginx
+    # image only runs its /docker-entrypoint.d/ scripts -- envsubst on the
+    # template above among them -- when $$1 is "nginx". A plain
+    # `command: sh -c "..."` would skip templating entirely and nginx would
+    # start on the unrendered config.
+    command: ["sh", "-c", "while :; do sleep 6h & wait $${!}; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
     healthcheck:
       test: ["CMD", "nginx", "-t"]
       interval: 30s
       timeout: 10s
       retries: 3
+
+  # TLS certificate issuance and renewal (Let's Encrypt, webroot challenge).
+  # First issuance is a chicken-and-egg problem -- nginx will not start without
+  # a certificate, and the ACME challenge needs nginx serving :80 -- so run
+  # docker/nginx/init-letsencrypt.sh once before the first `up`. Thereafter
+  # this service renews on a 12h poll; certbot no-ops until expiry is near.
+  certbot:
+    image: certbot/certbot:latest
+    container_name: tracex-certbot
+    volumes:
+      - certbot_certs:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+    # `certbot renew` reads the per-certificate renewal config written at first
+    # issuance, so the webroot path and domain do not need repeating here.
+    entrypoint: ["sh", "-c", "trap exit TERM; while :; do certbot renew --quiet; sleep 12h & wait $${!}; done"]
+    depends_on:
+      - nginx
+    networks:
+      - tracex-network
+    restart: unless-stopped
 
   frontend:
     build:
@@ -347,6 +385,8 @@ services:
     restart: unless-stopped
 
 volumes:
+  certbot_certs:
+  certbot_www:
   postgres_data:
   neo4j_data:
   neo4j_logs:

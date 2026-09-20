@@ -1,0 +1,10 @@
+# Normalize to LF in the repository; let Git decide the working-tree form.
+* text=auto
+
+# Files consumed by Linux containers must keep LF regardless of the platform
+# they were committed from. A CRLF shebang line makes the kernel reject the
+# script with "bad interpreter: /usr/bin/env sh^M".
+*.sh text eol=lf
+Dockerfile* text eol=lf
+*.conf text eol=lf
+*.template text eol=lf

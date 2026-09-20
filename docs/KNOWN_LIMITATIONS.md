@@ -68,8 +68,10 @@
 
 ## Docker / Deployment
 
-- **No full image build was verified with a live Docker daemon** (none available in this sandbox) — however, static
-  review of the Dockerfiles while working on the cookie-auth change above turned up three build-breaking/silently-
+- **Image builds are now verified in CI.** `.github/workflows/docker-build.yml` builds all four images (api dev/prod,
+  web dev/prod) with Buildx on every push touching them, and validates both compose files. It does not push to a
+  registry (`push: false`), so a deploy still builds on the target host. The earlier static review of the Dockerfiles
+  — done before CI existed, while working on the cookie-auth change above — turned up three build-breaking/silently-
   broken issues that a real `docker build` would have caught immediately, all now fixed:
   - `apps/web/Dockerfile.prod` copied `.next/standalone`, which `next build` only produces when `output: 'standalone'`
     is set in `next.config.js` — it wasn't, so that `COPY` would have failed outright.
@@ -86,10 +88,18 @@
     and the containers would still never see any of it. Fixed by adding the full set to both services (see
     `docs/EXTERNAL_SERVICES_SETUP.md`).
 
-  These were found through careful reading, not a live build — a real `docker build && up` smoke test is still the
-  only way to be fully sure the images work end to end. Do that before a first real deploy, and specifically watch
-  the `worker`/`beat` containers come up cleanly (their command was separately broken and fixed earlier —
-  `python -m src.workers.main` doesn't start anything at all).
+  Those three were found through careful reading rather than a live build; CI now covers the build itself. What CI
+  still does not cover is runtime: a real `docker compose up` smoke test remains the only way to be sure the stack
+  works end to end. Do that before a first real deploy, and specifically watch the `worker`/`beat` containers come
+  up cleanly (their command was separately broken and fixed earlier — `python -m src.workers.main` doesn't start
+  anything at all).
+- **TLS is issued and renewed by the `certbot` service**, into the `certbot_certs` volume that nginx mounts
+  read-only; `docker/nginx/init-letsencrypt.sh` handles first issuance (nginx can't start without a certificate,
+  and the ACME challenge can't complete without nginx). The nginx config is an envsubst template rendered at
+  container start from `TRACEX_DOMAIN`. Limits: **a single hostname only** — no wildcard or multi-domain SAN
+  certificate, and no DNS-01 challenge, so the host must be reachable on port 80 from the public internet at
+  issuance and at every renewal. An internal-only or air-gapped deployment needs certificates supplied another way.
+
 - **`docker/.env` is the file Compose actually reads for `docker-compose.prod.yml`**, not a root `.env.production` —
   Compose's project directory defaults to the folder of the first `-f` file, which is `docker/` for both compose
   files in this repo. `docker/.env.example` and `docs/SECRETS_MANAGEMENT.md` document this; an earlier draft of
