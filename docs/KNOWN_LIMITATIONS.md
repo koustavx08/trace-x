@@ -93,6 +93,29 @@
   works end to end. Do that before a first real deploy, and specifically watch the `worker`/`beat` containers come
   up cleanly (their command was separately broken and fixed earlier — `python -m src.workers.main` doesn't start
   anything at all).
+- **Neo4j runs Community edition in production**, matching dev. Production previously pinned
+  `neo4j:5.15-enterprise`, which cannot start without `NEO4J_ACCEPT_LICENSE_AGREEMENT` and needs a commercial
+  licence for non-evaluation use — so that image was both a hard startup failure and a licensing problem. Nothing
+  in the codebase uses an Enterprise-only feature (no multi-database, no RBAC, no Fabric); GDS Community covers the
+  `gds.pageRank`/`gds.betweenness` calls and APOC Core covers `apoc.algo.dijkstra`/`apoc.path.*`. Consequences of
+  Community: **GDS caps algorithm execution at 4 CPU cores**, and **there is no online backup** — `scripts/backup.sh`
+  stops the container to take an offline dump.
+- **Admin services are bound to loopback, not published.** Postgres, Redis, Neo4j (Browser and Bolt), Prometheus and
+  Grafana publish to `${ADMIN_BIND_HOST:-127.0.0.1}` only; reach them over an SSH tunnel. They were previously
+  published on `0.0.0.0`, which on a public host exposed them to the internet — and Docker writes its own iptables
+  rules ahead of `INPUT`, so a host firewall's deny rule does **not** cover a published port. Only nginx's 80/443
+  are public.
+- **Redis now requires a password** (`REDIS_PASSWORD`, no default). It holds the JWT logout blacklist and chat
+  sessions, so an unauthenticated instance is an auth bypass rather than just a cache leak. The healthcheck reads
+  `REDISCLI_AUTH` from the environment so the password stays out of process argv.
+- **Container memory limits are sized for a 16 GB host** and total ~14.3 GB, leaving headroom for the host OS.
+  Neo4j is 3g heap + 1500m pagecache under a 6G limit; the previous 8g heap + 4g pagecache under a 12G limit left
+  nothing for JVM metaspace, thread stacks, direct buffers or GDS off-heap memory and would have been OOM-killed.
+  On a different host size, change Neo4j's heap first, then pagecache, then the limit.
+- **Backups are scripted but not scheduled.** `docker/scripts/backup.sh` captures Postgres and Neo4j; wiring it to
+  cron and verifying a restore are operator steps, and no backup runs until that is done. Redis, Prometheus and
+  Grafana data are deliberately not captured.
+
 - **TLS is issued and renewed by the `certbot` service**, into the `certbot_certs` volume that nginx mounts
   read-only; `docker/nginx/init-letsencrypt.sh` handles first issuance (nginx can't start without a certificate,
   and the ACME challenge can't complete without nginx). The nginx config is an envsubst template rendered at

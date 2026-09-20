@@ -180,7 +180,13 @@ git checkout main
 # .env.production. See docs/SECRETS_MANAGEMENT.md.
 cp docker/.env.example docker/.env
 vim docker/.env  # Fill in all production values
-cd apps/api && python scripts/validate_env.py && cd ../..  # verify before deploying
+
+# Verify before deploying -- two complementary checks:
+#   preflight.sh      deploy-level config (domain, TLS contact, secrets,
+#                     port exposure, DNS, compose resolution)
+#   validate_env.py   the backend's own pydantic Settings and provider keys
+cd docker && ./scripts/preflight.sh && cd ..
+cd apps/api && python scripts/validate_env.py && cd ../..
 
 # Obtain SSL certificates (Let's Encrypt)
 # No host certbot install and no copying of .pem files: the certbot service in
@@ -322,28 +328,49 @@ alembic revision --autogenerate -m "description of changes"
 alembic upgrade head
 ```
 
-### Backup Database
+### Backing up
+
+Both stores in one command:
 
 ```bash
-# PostgreSQL backup
-docker exec tracex-postgres-prod pg_dump -U tracex tracex > backup_$(date +%Y%m%d_%H%M%S).sql
-
-# Compressed backup
-docker exec tracex-postgres-prod pg_dump -U tracex tracex | gzip > backup_$(date +%Y%m%d_%H%M%S).sql.gz
-
-# Restore
-gunzip -c backup_20240115_120000.sql.gz | docker exec -i tracex-postgres-prod psql -U tracex tracex
+cd docker && ./scripts/backup.sh [output-dir]      # default: docker/backups
 ```
 
-### Neo4j Backup
+Each run writes a timestamped directory containing `postgres.sql.gz`,
+`neo4j.dump` and a `MANIFEST` recording what was captured. As a cron entry:
 
 ```bash
-# Online backup (requires enterprise)
-docker exec tracex-neo4j-prod neo4j-admin backup --backup-dir=/backups --name=tracex-$(date +%Y%m%d)
-
-# Or use neo4j-admin dump (community)
-docker exec tracex-neo4j-prod neo4j-admin database dump neo4j --to-path=/backups
+0 3 * * * cd /srv/trace-x/docker && ./scripts/backup.sh /var/backups/tracex
 ```
+
+> **Neo4j Community cannot dump a live database.** `neo4j-admin database dump`
+> requires the store to be offline, so `backup.sh` stops the `neo4j` container
+> for that step and restarts it afterwards (including on failure, via a trap).
+> Postgres is dumped live with `pg_dump` and needs no downtime. If that Neo4j
+> downtime is unacceptable, snapshot the `neo4j_data` volume at the storage
+> layer instead — online backup is an Enterprise feature this deployment does
+> not use.
+
+Redis is deliberately not backed up: it holds the JWT logout blacklist and
+chat sessions. Losing it logs everyone out and drops chat history; it does not
+lose case data.
+
+### Restoring
+
+```bash
+# PostgreSQL -- the dump is taken with --clean --if-exists, so it drops and
+# recreates objects as it goes.
+gunzip -c <backup>/postgres.sql.gz   | docker exec -i tracex-postgres-prod psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+
+# Neo4j -- must be offline to load.
+docker compose -f docker/docker-compose.prod.yml stop neo4j
+docker cp <backup>/neo4j.dump tracex-neo4j-prod:/backups/neo4j.dump
+docker compose -f docker/docker-compose.prod.yml run --rm --no-deps   --entrypoint sh neo4j -c   "neo4j-admin database load neo4j --from-path=/backups --overwrite-destination=true"
+docker compose -f docker/docker-compose.prod.yml start neo4j
+```
+
+Test a restore into a scratch environment before you rely on either path — the
+pre-deployment checklist at the top of this runbook asks for exactly that.
 
 ---
 

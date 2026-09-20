@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   # Reverse proxy with SSL termination
   nginx:
@@ -17,7 +15,6 @@ services:
       NGINX_ENVSUBST_FILTER: "^TRACEX_"
     volumes:
       - ./nginx/templates:/etc/nginx/templates:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - certbot_certs:/etc/letsencrypt:ro
       - certbot_www:/var/www/certbot
     depends_on:
@@ -41,6 +38,10 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 128M
 
   # TLS certificate issuance and renewal (Let's Encrypt, webroot challenge).
   # First issuance is a chicken-and-egg problem -- nginx will not start without
@@ -61,6 +62,10 @@ services:
     networks:
       - tracex-network
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 64M
 
   frontend:
     build:
@@ -93,6 +98,10 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512M
 
   backend:
     build:
@@ -113,7 +122,7 @@ services:
       - NEO4J_URI=bolt://neo4j:7687
       - NEO4J_USER=${NEO4J_USER:-neo4j}
       - NEO4J_PASSWORD=${NEO4J_PASSWORD}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       - CORS_ORIGINS=${CORS_ORIGINS}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - LOG_FORMAT=${LOG_FORMAT:-json}
@@ -151,6 +160,10 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 1500M
 
   postgres:
     image: postgres:15-alpine
@@ -165,8 +178,14 @@ services:
       # (apps/api/alembic/versions/*) and all PKs are Python-generated
       # UUIDs (uuid.uuid4 defaults), so no pre-Alembic DB/extension
       # bootstrap is needed. See docs/KNOWN_LIMITATIONS.md.
+    # Bound to loopback, not 0.0.0.0. Nothing outside the host needs Postgres
+    # -- the app tier reaches it over the compose network as `postgres:5432`.
+    # Publishing it wide open is worse than it looks: Docker writes its own
+    # iptables rules into the DOCKER chain, ahead of INPUT, so a UFW "deny"
+    # does NOT block a published port. Admin access is via SSH tunnel:
+    #   ssh -L 5432:127.0.0.1:5432 user@host
     ports:
-      - "5432:5432"
+      - "${ADMIN_BIND_HOST:-127.0.0.1}:5432:5432"
     networks:
       - tracex-network
     restart: unless-stopped
@@ -183,14 +202,26 @@ services:
           memory: 1G
 
   neo4j:
-    image: neo4j:5.15-enterprise
+    # Community, matching the dev compose. Nothing in the codebase uses an
+    # Enterprise-only feature (no multi-database, no RBAC, no Fabric), and the
+    # Enterprise image refuses to start at all without
+    # NEO4J_ACCEPT_LICENSE_AGREEMENT. GDS Community covers the gds.pageRank /
+    # gds.betweenness calls in src/graph, and APOC Core covers apoc.algo.dijkstra
+    # and apoc.path.*; GDS Community caps algorithm execution at 4 CPU cores.
+    image: neo4j:5.15-community
     container_name: tracex-neo4j-prod
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
       NEO4J_PLUGINS: '["apoc", "graph-data-science"]'
-      NEO4J_dbms_memory_heap_initial__size: 2g
-      NEO4J_dbms_memory_heap_max__size: 8g
-      NEO4J_dbms_memory_pagecache_size: 4g
+      # Sized for a 16 GB host. These must sum to comfortably LESS than the
+      # container memory limit below: the JVM also needs metaspace, thread
+      # stacks, direct buffers and GDS's off-heap working memory, none of which
+      # come out of the heap. The previous 8g heap + 4g pagecache against a 12G
+      # limit left zero headroom and would have been OOM-killed under load.
+      # Larger host: raise heap first, then pagecache, then the limit.
+      NEO4J_dbms_memory_heap_initial__size: 3g
+      NEO4J_dbms_memory_heap_max__size: 3g
+      NEO4J_dbms_memory_pagecache_size: 1500m
       NEO4J_dbms_security_procedures_unrestricted: apoc.*,gds.*
       NEO4J_dbms_security_procedures_allowlist: apoc.*,gds.*
       # Prometheus metrics (Neo4j 5.x key names -- dots become underscores,
@@ -201,9 +232,15 @@ services:
       - neo4j_data:/data
       - neo4j_logs:/logs
       - neo4j_import:/var/lib/neo4j/import
+      # `neo4j-admin database dump --to-path=/backups` (see scripts/backup.sh)
+      # had nowhere to write before this volume existed.
+      - neo4j_backups:/backups
+    # Loopback only. 7474 is the unauthenticated-by-default Neo4j Browser and
+    # 7687 is Bolt; neither belongs on a public interface. Tunnel to reach them:
+    #   ssh -L 7474:127.0.0.1:7474 -L 7687:127.0.0.1:7687 user@host
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "${ADMIN_BIND_HOST:-127.0.0.1}:7474:7474"
+      - "${ADMIN_BIND_HOST:-127.0.0.1}:7687:7687"
     expose:
       - "2004"
     networks:
@@ -217,18 +254,33 @@ services:
     deploy:
       resources:
         limits:
-          memory: 12G
+          memory: 6G
         reservations:
-          memory: 8G
+          memory: 4G
 
   redis:
     image: redis:7-alpine
     container_name: tracex-redis-prod
-    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    # Redis holds the JWT logout blacklist and chat sessions, so an
+    # unauthenticated instance is a full auth bypass plus a data leak.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in docker/.env}
+    environment:
+      # redis-cli reads REDISCLI_AUTH from the environment, which keeps the
+      # password out of the healthcheck's argv (and so out of `docker top`).
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     volumes:
       - redis_data:/data
     ports:
-      - "6379:6379"
+      - "${ADMIN_BIND_HOST:-127.0.0.1}:6379:6379"
     networks:
       - tracex-network
     restart: unless-stopped
@@ -240,7 +292,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: 768M
 
   postgres-exporter:
     image: prometheuscommunity/postgres-exporter:latest
@@ -253,18 +305,27 @@ services:
     networks:
       - tracex-network
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 64M
 
   redis-exporter:
     image: oliver006/redis_exporter:latest
     container_name: tracex-redis-exporter
     environment:
       - REDIS_ADDR=redis://redis:6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
     depends_on:
       redis:
         condition: service_healthy
     networks:
       - tracex-network
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 64M
 
   # Background worker for async tasks
   worker:
@@ -278,6 +339,15 @@ services:
     # with none given it errors out ("No such command 'main.py'") and the
     # container just restart-loops forever, never processing a single task.
     command: ["celery", "-A", "src.workers.main.celery_app", "worker", "--loglevel=info"]
+    # A Celery worker can sit in a restart loop or lose its broker while the
+    # container still looks "up"; `inspect ping` is the only honest signal.
+    # start_period is generous because the worker imports the whole app.
+    healthcheck:
+      test: ["CMD", "celery", "-A", "src.workers.main.celery_app", "inspect", "ping", "-t", "10"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 90s
     environment:
       - APP_ENV=production
       - SECRET_KEY=${SECRET_KEY}
@@ -285,7 +355,7 @@ services:
       - NEO4J_URI=bolt://neo4j:7687
       - NEO4J_USER=${NEO4J_USER:-neo4j}
       - NEO4J_PASSWORD=${NEO4J_PASSWORD}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # wallet_analysis_task/entity_enrichment_task call the same provider
       # factory the API does -- see the equivalent block on `backend` above.
@@ -316,8 +386,9 @@ services:
     deploy:
       replicas: 2
       resources:
+        # Per replica, so this is 2 x 768M in total.
         limits:
-          memory: 1G
+          memory: 768M
 
   # Celery beat: schedules cleanup_stale_investigations (hourly) and
   # periodic_entity_sync (every 6h) -- see workers/main.py's beat_schedule.
@@ -328,7 +399,15 @@ services:
       context: ../apps/api
       dockerfile: Dockerfile.prod
     container_name: tracex-beat-prod
-    command: ["celery", "-A", "src.workers.main.celery_app", "beat", "--loglevel=info"]
+    # beat answers no inspect ping (it is a scheduler, not a worker), so its
+    # liveness signal is the schedule database it rewrites on every tick.
+    command: ["celery", "-A", "src.workers.main.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/celerybeat-schedule -newermt '-300 seconds' | grep -q ."]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
     environment:
       - APP_ENV=production
       - SECRET_KEY=${SECRET_KEY}
@@ -336,7 +415,7 @@ services:
       - NEO4J_URI=bolt://neo4j:7687
       - NEO4J_USER=${NEO4J_USER:-neo4j}
       - NEO4J_PASSWORD=${NEO4J_PASSWORD}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     depends_on:
       postgres:
@@ -360,11 +439,17 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
+    # Loopback only: Prometheus has no authentication whatsoever and its
+    # query API exposes the full internal topology.
     ports:
-      - "9090:9090"
+      - "${ADMIN_BIND_HOST:-127.0.0.1}:9090:9090"
     networks:
       - tracex-network
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1G
 
   # Grafana for dashboards
   grafana:
@@ -378,15 +463,23 @@ services:
       - grafana_data:/var/lib/grafana
       - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    # Loopback only. Grafana does have a login, but it is an admin console --
+    # reach it over an SSH tunnel rather than publishing it:
+    #   ssh -L 3001:127.0.0.1:3001 user@host
     ports:
-      - "3001:3000"
+      - "${ADMIN_BIND_HOST:-127.0.0.1}:3001:3000"
     networks:
       - tracex-network
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
 
 volumes:
   certbot_certs:
   certbot_www:
+  neo4j_backups:
   postgres_data:
   neo4j_data:
   neo4j_logs:
