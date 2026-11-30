@@ -1,0 +1,1136 @@
+{
+ "ethereum": {
+  "rows": 914758,
+  "laundering_rows": 52944,
+  "summary": {
+   "fan": {
+    "tp": 6808,
+    "fp": 341,
+    "fn": 46136,
+    "tn": 861473,
+    "precision_pct": 95.23,
+    "recall_pct": 12.86,
+    "f1_pct": 22.66,
+    "fpr_pct": 0.04,
+    "matches": 631,
+    "matches_all_laundering": 583,
+    "matches_no_laundering": 48,
+    "days_capped": 1,
+    "seconds": 25.7
+   },
+   "peel": {
+    "tp": 819,
+    "fp": 67841,
+    "fn": 52125,
+    "tn": 793973,
+    "precision_pct": 1.19,
+    "recall_pct": 1.55,
+    "f1_pct": 1.35,
+    "fpr_pct": 7.872,
+    "matches": 38110,
+    "matches_all_laundering": 20,
+    "matches_no_laundering": 34028,
+    "days_capped": 0,
+    "seconds": 2730.7
+   },
+   "cycle": {
+    "tp": 120,
+    "fp": 29270,
+    "fn": 52824,
+    "tn": 832544,
+    "precision_pct": 0.41,
+    "recall_pct": 0.23,
+    "f1_pct": 0.29,
+    "fpr_pct": 3.396,
+    "matches": 12332,
+    "matches_all_laundering": 45,
+    "matches_no_laundering": 12270,
+    "days_capped": 11,
+    "seconds": 1376.3
+   },
+   "any": {
+    "tp": 7670,
+    "fp": 93199,
+    "fn": 45274,
+    "tn": 768615,
+    "precision_pct": 7.6,
+    "recall_pct": 14.49,
+    "f1_pct": 9.97,
+    "fpr_pct": 10.814
+   }
+  },
+  "days": {
+   "fan": [
+    {
+     "day": 1,
+     "rows": 36430,
+     "laundering_rows": 2202,
+     "flagged": 256,
+     "flagged_laundering": 242,
+     "matches": 28,
+     "matches_all_laundering": 26,
+     "matches_no_laundering": 2,
+     "capped": [],
+     "seconds": 0.68
+    },
+    {
+     "day": 2,
+     "rows": 67382,
+     "laundering_rows": 3971,
+     "flagged": 357,
+     "flagged_laundering": 334,
+     "matches": 46,
+     "matches_all_laundering": 42,
+     "matches_no_laundering": 4,
+     "capped": [],
+     "seconds": 1.8
+    },
+    {
+     "day": 3,
+     "rows": 78632,
+     "laundering_rows": 5686,
+     "flagged": 1346,
+     "flagged_laundering": 1326,
+     "matches": 95,
+     "matches_all_laundering": 92,
+     "matches_no_laundering": 3,
+     "capped": [],
+     "seconds": 2.02
+    },
+    {
+     "day": 4,
+     "rows": 110936,
+     "laundering_rows": 6635,
+     "flagged": 1923,
+     "flagged_laundering": 1896,
+     "matches": 143,
+     "matches_all_laundering": 139,
+     "matches_no_laundering": 4,
+     "capped": [],
+     "seconds": 3.15
+    },
+    {
+     "day": 5,
+     "rows": 112762,
+     "laundering_rows": 8363,
+     "flagged": 1889,
+     "flagged_laundering": 1854,
+     "matches": 162,
+     "matches_all_laundering": 157,
+     "matches_no_laundering": 5,
+     "capped": [
+      "motif_fan_candidates_truncated"
+     ],
+     "seconds": 4.26
+    },
+    {
+     "day": 6,
+     "rows": 103664,
+     "laundering_rows": 6570,
+     "flagged": 622,
+     "flagged_laundering": 582,
+     "matches": 59,
+     "matches_all_laundering": 54,
+     "matches_no_laundering": 5,
+     "capped": [],
+     "seconds": 4.52
+    },
+    {
+     "day": 7,
+     "rows": 72411,
+     "laundering_rows": 3182,
+     "flagged": 146,
+     "flagged_laundering": 106,
+     "matches": 18,
+     "matches_all_laundering": 13,
+     "matches_no_laundering": 5,
+     "capped": [],
+     "seconds": 1.92
+    },
+    {
+     "day": 8,
+     "rows": 62641,
+     "laundering_rows": 2743,
+     "flagged": 126,
+     "flagged_laundering": 100,
+     "matches": 18,
+     "matches_all_laundering": 14,
+     "matches_no_laundering": 4,
+     "capped": [],
+     "seconds": 1.25
+    },
+    {
+     "day": 9,
+     "rows": 94936,
+     "laundering_rows": 6515,
+     "flagged": 224,
+     "flagged_laundering": 202,
+     "matches": 27,
+     "matches_all_laundering": 24,
+     "matches_no_laundering": 3,
+     "capped": [],
+     "seconds": 2.32
+    },
+    {
+     "day": 10,
+     "rows": 101463,
+     "laundering_rows": 5270,
+     "flagged": 164,
+     "flagged_laundering": 140,
+     "matches": 21,
+     "matches_all_laundering": 18,
+     "matches_no_laundering": 3,
+     "capped": [],
+     "seconds": 2.21
+    },
+    {
+     "day": 11,
+     "rows": 39834,
+     "laundering_rows": 901,
+     "flagged": 56,
+     "flagged_laundering": 6,
+     "matches": 8,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 7,
+     "capped": [],
+     "seconds": 0.69
+    },
+    {
+     "day": 12,
+     "rows": 15925,
+     "laundering_rows": 441,
+     "flagged": 12,
+     "flagged_laundering": 0,
+     "matches": 2,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 2,
+     "capped": [],
+     "seconds": 0.34
+    },
+    {
+     "day": 13,
+     "rows": 11832,
+     "laundering_rows": 298,
+     "flagged": 8,
+     "flagged_laundering": 0,
+     "matches": 1,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 1,
+     "capped": [],
+     "seconds": 0.29
+    },
+    {
+     "day": 14,
+     "rows": 5910,
+     "laundering_rows": 167,
+     "flagged": 20,
+     "flagged_laundering": 20,
+     "matches": 3,
+     "matches_all_laundering": 3,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.2
+    }
+   ],
+   "peel": [
+    {
+     "day": 1,
+     "rows": 36430,
+     "laundering_rows": 2202,
+     "flagged": 3141,
+     "flagged_laundering": 11,
+     "matches": 1888,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 1212,
+     "capped": [],
+     "seconds": 36.2
+    },
+    {
+     "day": 2,
+     "rows": 67382,
+     "laundering_rows": 3971,
+     "flagged": 1236,
+     "flagged_laundering": 85,
+     "matches": 238,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 176,
+     "capped": [],
+     "seconds": 164.95
+    },
+    {
+     "day": 3,
+     "rows": 78632,
+     "laundering_rows": 5686,
+     "flagged": 4040,
+     "flagged_laundering": 138,
+     "matches": 1940,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 1539,
+     "capped": [],
+     "seconds": 216.82
+    },
+    {
+     "day": 4,
+     "rows": 110936,
+     "laundering_rows": 6635,
+     "flagged": 8828,
+     "flagged_laundering": 181,
+     "matches": 4449,
+     "matches_all_laundering": 6,
+     "matches_no_laundering": 4395,
+     "capped": [],
+     "seconds": 434.47
+    },
+    {
+     "day": 5,
+     "rows": 112762,
+     "laundering_rows": 8363,
+     "flagged": 5996,
+     "flagged_laundering": 99,
+     "matches": 3763,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 3725,
+     "capped": [],
+     "seconds": 435.71
+    },
+    {
+     "day": 6,
+     "rows": 103664,
+     "laundering_rows": 6570,
+     "flagged": 8540,
+     "flagged_laundering": 42,
+     "matches": 3744,
+     "matches_all_laundering": 14,
+     "matches_no_laundering": 3654,
+     "capped": [],
+     "seconds": 362.12
+    },
+    {
+     "day": 7,
+     "rows": 72411,
+     "laundering_rows": 3182,
+     "flagged": 4732,
+     "flagged_laundering": 11,
+     "matches": 3229,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 3223,
+     "capped": [],
+     "seconds": 189.49
+    },
+    {
+     "day": 8,
+     "rows": 62641,
+     "laundering_rows": 2743,
+     "flagged": 7508,
+     "flagged_laundering": 58,
+     "matches": 4359,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 3771,
+     "capped": [],
+     "seconds": 122.77
+    },
+    {
+     "day": 9,
+     "rows": 94936,
+     "laundering_rows": 6515,
+     "flagged": 2791,
+     "flagged_laundering": 28,
+     "matches": 1562,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 1487,
+     "capped": [],
+     "seconds": 335.36
+    },
+    {
+     "day": 10,
+     "rows": 101463,
+     "laundering_rows": 5270,
+     "flagged": 18926,
+     "flagged_laundering": 128,
+     "matches": 11906,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 9965,
+     "capped": [],
+     "seconds": 368.18
+    },
+    {
+     "day": 11,
+     "rows": 39834,
+     "laundering_rows": 901,
+     "flagged": 1527,
+     "flagged_laundering": 21,
+     "matches": 514,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 472,
+     "capped": [],
+     "seconds": 51.4
+    },
+    {
+     "day": 12,
+     "rows": 15925,
+     "laundering_rows": 441,
+     "flagged": 694,
+     "flagged_laundering": 4,
+     "matches": 313,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 311,
+     "capped": [],
+     "seconds": 8.08
+    },
+    {
+     "day": 13,
+     "rows": 11832,
+     "laundering_rows": 298,
+     "flagged": 605,
+     "flagged_laundering": 9,
+     "matches": 193,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 94,
+     "capped": [],
+     "seconds": 4.25
+    },
+    {
+     "day": 14,
+     "rows": 5910,
+     "laundering_rows": 167,
+     "flagged": 96,
+     "flagged_laundering": 4,
+     "matches": 12,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 4,
+     "capped": [],
+     "seconds": 0.95
+    }
+   ],
+   "cycle": [
+    {
+     "day": 1,
+     "rows": 36430,
+     "laundering_rows": 2202,
+     "flagged": 1741,
+     "flagged_laundering": 4,
+     "matches": 669,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 667,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 53.17
+    },
+    {
+     "day": 2,
+     "rows": 67382,
+     "laundering_rows": 3971,
+     "flagged": 2094,
+     "flagged_laundering": 4,
+     "matches": 869,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 862,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 91.46
+    },
+    {
+     "day": 3,
+     "rows": 78632,
+     "laundering_rows": 5686,
+     "flagged": 2560,
+     "flagged_laundering": 25,
+     "matches": 1004,
+     "matches_all_laundering": 9,
+     "matches_no_laundering": 992,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 101.07
+    },
+    {
+     "day": 4,
+     "rows": 110936,
+     "laundering_rows": 6635,
+     "flagged": 2958,
+     "flagged_laundering": 16,
+     "matches": 1280,
+     "matches_all_laundering": 7,
+     "matches_no_laundering": 1272,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 171.02
+    },
+    {
+     "day": 5,
+     "rows": 112762,
+     "laundering_rows": 8363,
+     "flagged": 2965,
+     "flagged_laundering": 5,
+     "matches": 1316,
+     "matches_all_laundering": 2,
+     "matches_no_laundering": 1314,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 178.59
+    },
+    {
+     "day": 6,
+     "rows": 103664,
+     "laundering_rows": 6570,
+     "flagged": 2981,
+     "flagged_laundering": 6,
+     "matches": 1247,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 1245,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 155.94
+    },
+    {
+     "day": 7,
+     "rows": 72411,
+     "laundering_rows": 3182,
+     "flagged": 2552,
+     "flagged_laundering": 6,
+     "matches": 1056,
+     "matches_all_laundering": 2,
+     "matches_no_laundering": 1053,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 111.14
+    },
+    {
+     "day": 8,
+     "rows": 62641,
+     "laundering_rows": 2743,
+     "flagged": 2033,
+     "flagged_laundering": 4,
+     "matches": 850,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 848,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 113.09
+    },
+    {
+     "day": 9,
+     "rows": 94936,
+     "laundering_rows": 6515,
+     "flagged": 2422,
+     "flagged_laundering": 12,
+     "matches": 1036,
+     "matches_all_laundering": 6,
+     "matches_no_laundering": 1030,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 144.64
+    },
+    {
+     "day": 10,
+     "rows": 101463,
+     "laundering_rows": 5270,
+     "flagged": 2744,
+     "flagged_laundering": 4,
+     "matches": 1157,
+     "matches_all_laundering": 2,
+     "matches_no_laundering": 1155,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 159.9
+    },
+    {
+     "day": 11,
+     "rows": 39834,
+     "laundering_rows": 901,
+     "flagged": 1931,
+     "flagged_laundering": 10,
+     "matches": 790,
+     "matches_all_laundering": 4,
+     "matches_no_laundering": 786,
+     "capped": [
+      "motif_cycle_search_truncated"
+     ],
+     "seconds": 72.61
+    },
+    {
+     "day": 12,
+     "rows": 15925,
+     "laundering_rows": 441,
+     "flagged": 1053,
+     "flagged_laundering": 8,
+     "matches": 486,
+     "matches_all_laundering": 4,
+     "matches_no_laundering": 482,
+     "capped": [],
+     "seconds": 14.15
+    },
+    {
+     "day": 13,
+     "rows": 11832,
+     "laundering_rows": 298,
+     "flagged": 852,
+     "flagged_laundering": 10,
+     "matches": 360,
+     "matches_all_laundering": 2,
+     "matches_no_laundering": 355,
+     "capped": [],
+     "seconds": 8.4
+    },
+    {
+     "day": 14,
+     "rows": 5910,
+     "laundering_rows": 167,
+     "flagged": 504,
+     "flagged_laundering": 6,
+     "matches": 212,
+     "matches_all_laundering": 3,
+     "matches_no_laundering": 209,
+     "capped": [],
+     "seconds": 1.11
+    }
+   ]
+  }
+ },
+ "bitcoin": {
+  "rows": 105624,
+  "laundering_rows": 29136,
+  "summary": {
+   "fan": {
+    "tp": 81,
+    "fp": 65,
+    "fn": 29055,
+    "tn": 76423,
+    "precision_pct": 55.48,
+    "recall_pct": 0.28,
+    "f1_pct": 0.55,
+    "fpr_pct": 0.085,
+    "matches": 24,
+    "matches_all_laundering": 2,
+    "matches_no_laundering": 1,
+    "days_capped": 0,
+    "seconds": 4.0
+   },
+   "peel": {
+    "tp": 485,
+    "fp": 45,
+    "fn": 28651,
+    "tn": 76443,
+    "precision_pct": 91.51,
+    "recall_pct": 1.66,
+    "f1_pct": 3.27,
+    "fpr_pct": 0.059,
+    "matches": 87,
+    "matches_all_laundering": 49,
+    "matches_no_laundering": 0,
+    "days_capped": 0,
+    "seconds": 2.1
+   },
+   "cycle": {
+    "tp": 45,
+    "fp": 251,
+    "fn": 29091,
+    "tn": 76237,
+    "precision_pct": 15.2,
+    "recall_pct": 0.15,
+    "f1_pct": 0.31,
+    "fpr_pct": 0.328,
+    "matches": 134,
+    "matches_all_laundering": 20,
+    "matches_no_laundering": 114,
+    "days_capped": 0,
+    "seconds": 0.7
+   },
+   "any": {
+    "tp": 610,
+    "fp": 355,
+    "fn": 28526,
+    "tn": 76133,
+    "precision_pct": 63.21,
+    "recall_pct": 2.09,
+    "f1_pct": 4.05,
+    "fpr_pct": 0.464
+   }
+  },
+  "days": {
+   "fan": [
+    {
+     "day": 1,
+     "rows": 3124,
+     "laundering_rows": 728,
+     "flagged": 0,
+     "flagged_laundering": 0,
+     "matches": 0,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.01
+    },
+    {
+     "day": 2,
+     "rows": 4614,
+     "laundering_rows": 2003,
+     "flagged": 14,
+     "flagged_laundering": 11,
+     "matches": 2,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.12
+    },
+    {
+     "day": 3,
+     "rows": 5627,
+     "laundering_rows": 3340,
+     "flagged": 6,
+     "flagged_laundering": 3,
+     "matches": 1,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.07
+    },
+    {
+     "day": 4,
+     "rows": 9906,
+     "laundering_rows": 3878,
+     "flagged": 39,
+     "flagged_laundering": 23,
+     "matches": 7,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.21
+    },
+    {
+     "day": 5,
+     "rows": 13920,
+     "laundering_rows": 4340,
+     "flagged": 17,
+     "flagged_laundering": 9,
+     "matches": 3,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.22
+    },
+    {
+     "day": 6,
+     "rows": 9049,
+     "laundering_rows": 3886,
+     "flagged": 8,
+     "flagged_laundering": 4,
+     "matches": 1,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.09
+    },
+    {
+     "day": 7,
+     "rows": 8912,
+     "laundering_rows": 1807,
+     "flagged": 6,
+     "flagged_laundering": 3,
+     "matches": 1,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.4
+    },
+    {
+     "day": 8,
+     "rows": 8691,
+     "laundering_rows": 1529,
+     "flagged": 12,
+     "flagged_laundering": 3,
+     "matches": 2,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 1,
+     "capped": [],
+     "seconds": 0.63
+    },
+    {
+     "day": 9,
+     "rows": 8613,
+     "laundering_rows": 2826,
+     "flagged": 18,
+     "flagged_laundering": 9,
+     "matches": 3,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.86
+    },
+    {
+     "day": 10,
+     "rows": 10678,
+     "laundering_rows": 2987,
+     "flagged": 20,
+     "flagged_laundering": 10,
+     "matches": 3,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 1.25
+    },
+    {
+     "day": 11,
+     "rows": 4785,
+     "laundering_rows": 715,
+     "flagged": 0,
+     "flagged_laundering": 0,
+     "matches": 0,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.04
+    },
+    {
+     "day": 12,
+     "rows": 13905,
+     "laundering_rows": 812,
+     "flagged": 6,
+     "flagged_laundering": 6,
+     "matches": 1,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.14
+    },
+    {
+     "day": 13,
+     "rows": 3800,
+     "laundering_rows": 285,
+     "flagged": 0,
+     "flagged_laundering": 0,
+     "matches": 0,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.01
+    }
+   ],
+   "peel": [
+    {
+     "day": 1,
+     "rows": 3124,
+     "laundering_rows": 728,
+     "flagged": 0,
+     "flagged_laundering": 0,
+     "matches": 0,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.03
+    },
+    {
+     "day": 2,
+     "rows": 4614,
+     "laundering_rows": 2003,
+     "flagged": 111,
+     "flagged_laundering": 101,
+     "matches": 13,
+     "matches_all_laundering": 7,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.03
+    },
+    {
+     "day": 3,
+     "rows": 5627,
+     "laundering_rows": 3340,
+     "flagged": 218,
+     "flagged_laundering": 192,
+     "matches": 44,
+     "matches_all_laundering": 18,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.06
+    },
+    {
+     "day": 4,
+     "rows": 9906,
+     "laundering_rows": 3878,
+     "flagged": 81,
+     "flagged_laundering": 75,
+     "matches": 17,
+     "matches_all_laundering": 13,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.08
+    },
+    {
+     "day": 5,
+     "rows": 13920,
+     "laundering_rows": 4340,
+     "flagged": 0,
+     "flagged_laundering": 0,
+     "matches": 0,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.16
+    },
+    {
+     "day": 6,
+     "rows": 9049,
+     "laundering_rows": 3886,
+     "flagged": 22,
+     "flagged_laundering": 22,
+     "matches": 4,
+     "matches_all_laundering": 4,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.14
+    },
+    {
+     "day": 7,
+     "rows": 8912,
+     "laundering_rows": 1807,
+     "flagged": 15,
+     "flagged_laundering": 13,
+     "matches": 2,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.29
+    },
+    {
+     "day": 8,
+     "rows": 8691,
+     "laundering_rows": 1529,
+     "flagged": 7,
+     "flagged_laundering": 7,
+     "matches": 1,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.37
+    },
+    {
+     "day": 9,
+     "rows": 8613,
+     "laundering_rows": 2826,
+     "flagged": 0,
+     "flagged_laundering": 0,
+     "matches": 0,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.25
+    },
+    {
+     "day": 10,
+     "rows": 10678,
+     "laundering_rows": 2987,
+     "flagged": 0,
+     "flagged_laundering": 0,
+     "matches": 0,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.34
+    },
+    {
+     "day": 11,
+     "rows": 4785,
+     "laundering_rows": 715,
+     "flagged": 11,
+     "flagged_laundering": 10,
+     "matches": 1,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.07
+    },
+    {
+     "day": 12,
+     "rows": 13905,
+     "laundering_rows": 812,
+     "flagged": 37,
+     "flagged_laundering": 37,
+     "matches": 3,
+     "matches_all_laundering": 3,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.19
+    },
+    {
+     "day": 13,
+     "rows": 3800,
+     "laundering_rows": 285,
+     "flagged": 28,
+     "flagged_laundering": 28,
+     "matches": 2,
+     "matches_all_laundering": 2,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.09
+    }
+   ],
+   "cycle": [
+    {
+     "day": 1,
+     "rows": 3124,
+     "laundering_rows": 728,
+     "flagged": 0,
+     "flagged_laundering": 0,
+     "matches": 0,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.01
+    },
+    {
+     "day": 2,
+     "rows": 4614,
+     "laundering_rows": 2003,
+     "flagged": 0,
+     "flagged_laundering": 0,
+     "matches": 0,
+     "matches_all_laundering": 0,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.01
+    },
+    {
+     "day": 3,
+     "rows": 5627,
+     "laundering_rows": 3340,
+     "flagged": 7,
+     "flagged_laundering": 7,
+     "matches": 3,
+     "matches_all_laundering": 3,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.01
+    },
+    {
+     "day": 4,
+     "rows": 9906,
+     "laundering_rows": 3878,
+     "flagged": 2,
+     "flagged_laundering": 2,
+     "matches": 1,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.08
+    },
+    {
+     "day": 5,
+     "rows": 13920,
+     "laundering_rows": 4340,
+     "flagged": 6,
+     "flagged_laundering": 6,
+     "matches": 3,
+     "matches_all_laundering": 3,
+     "matches_no_laundering": 0,
+     "capped": [],
+     "seconds": 0.03
+    },
+    {
+     "day": 6,
+     "rows": 9049,
+     "laundering_rows": 3886,
+     "flagged": 13,
+     "flagged_laundering": 2,
+     "matches": 4,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 3,
+     "capped": [],
+     "seconds": 0.05
+    },
+    {
+     "day": 7,
+     "rows": 8912,
+     "laundering_rows": 1807,
+     "flagged": 57,
+     "flagged_laundering": 5,
+     "matches": 26,
+     "matches_all_laundering": 2,
+     "matches_no_laundering": 24,
+     "capped": [],
+     "seconds": 0.05
+    },
+    {
+     "day": 8,
+     "rows": 8691,
+     "laundering_rows": 1529,
+     "flagged": 81,
+     "flagged_laundering": 2,
+     "matches": 34,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 33,
+     "capped": [],
+     "seconds": 0.2
+    },
+    {
+     "day": 9,
+     "rows": 8613,
+     "laundering_rows": 2826,
+     "flagged": 18,
+     "flagged_laundering": 2,
+     "matches": 9,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 8,
+     "capped": [],
+     "seconds": 0.08
+    },
+    {
+     "day": 10,
+     "rows": 10678,
+     "laundering_rows": 2987,
+     "flagged": 56,
+     "flagged_laundering": 7,
+     "matches": 27,
+     "matches_all_laundering": 3,
+     "matches_no_laundering": 24,
+     "capped": [],
+     "seconds": 0.08
+    },
+    {
+     "day": 11,
+     "rows": 4785,
+     "laundering_rows": 715,
+     "flagged": 29,
+     "flagged_laundering": 7,
+     "matches": 14,
+     "matches_all_laundering": 3,
+     "matches_no_laundering": 11,
+     "capped": [],
+     "seconds": 0.02
+    },
+    {
+     "day": 12,
+     "rows": 13905,
+     "laundering_rows": 812,
+     "flagged": 23,
+     "flagged_laundering": 3,
+     "matches": 11,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 10,
+     "capped": [],
+     "seconds": 0.1
+    },
+    {
+     "day": 13,
+     "rows": 3800,
+     "laundering_rows": 285,
+     "flagged": 4,
+     "flagged_laundering": 2,
+     "matches": 2,
+     "matches_all_laundering": 1,
+     "matches_no_laundering": 1,
+     "capped": [],
+     "seconds": 0.01
+    }
+   ]
+  }
+ }
+}

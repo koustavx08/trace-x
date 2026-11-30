@@ -1,0 +1,392 @@
+{
+  "worked_example": {
+    "wallets": {
+      "S": {
+        "role": "mule",
+        "haircut_usd": 10000.0,
+        "haircut_ratio": 1.0,
+        "fifo_usd": 10000.0,
+        "fifo_ratio": 1.0
+      },
+      "M1": {
+        "role": "mule",
+        "haircut_usd": 3000.0,
+        "haircut_ratio": 1.0,
+        "fifo_usd": 3000.0,
+        "fifo_ratio": 1.0
+      },
+      "M2": {
+        "role": "unknown",
+        "haircut_usd": 3500.0,
+        "haircut_ratio": 0.3333,
+        "fifo_usd": 3500.0,
+        "fifo_ratio": 0.3333
+      },
+      "M3": {
+        "role": "mule",
+        "haircut_usd": 3500.0,
+        "haircut_ratio": 1.0,
+        "fifo_usd": 3500.0,
+        "fifo_ratio": 1.0
+      },
+      "K": {
+        "role": "exchange_deposit",
+        "haircut_usd": 7433.33,
+        "haircut_ratio": 0.7663,
+        "fifo_usd": 6300.0,
+        "fifo_ratio": 0.6495
+      },
+      "X": {
+        "role": "holder",
+        "haircut_usd": 7280.07,
+        "haircut_ratio": 0.7663,
+        "fifo_usd": 6100.0,
+        "fifo_ratio": 0.6421
+      }
+    },
+    "fan_matches": [
+      {
+        "source": "S",
+        "sink": "K",
+        "mules": [
+          "M1",
+          "M2",
+          "M3"
+        ],
+        "confidence": 0.62,
+        "mean_deviation": 0.0302,
+        "coverage": null
+      }
+    ],
+    "path": {
+      "nodes": [
+        "V",
+        "S",
+        "M2",
+        "K",
+        "X"
+      ],
+      "traced_usd": null
+    },
+    "max_flow_usd": 9500.0
+  },
+  "taint_dilution": [
+    {
+      "clean_usd": 0,
+      "order": "clean_first",
+      "haircut": 50000.0,
+      "fifo": 50000.0
+    },
+    {
+      "clean_usd": 0,
+      "order": "stolen_first",
+      "haircut": 50000.0,
+      "fifo": 50000.0
+    },
+    {
+      "clean_usd": 50000,
+      "order": "clean_first",
+      "haircut": 25000.0,
+      "fifo": 0.0
+    },
+    {
+      "clean_usd": 50000,
+      "order": "stolen_first",
+      "haircut": 25000.0,
+      "fifo": 50000.0
+    },
+    {
+      "clean_usd": 500000,
+      "order": "clean_first",
+      "haircut": 4545.45,
+      "fifo": 0.0
+    },
+    {
+      "clean_usd": 500000,
+      "order": "stolen_first",
+      "haircut": 4545.45,
+      "fifo": 50000.0
+    },
+    {
+      "clean_usd": 10000000,
+      "order": "clean_first",
+      "haircut": 248.76,
+      "fifo": 0.0
+    },
+    {
+      "clean_usd": 10000000,
+      "order": "stolen_first",
+      "haircut": 248.76,
+      "fifo": 50000.0
+    }
+  ],
+  "taint_incomplete": [
+    {
+      "history_removed": 0.25,
+      "model": "haircut",
+      "wallets": 962,
+      "point_within_1pct": 16.0,
+      "mean_abs_error_usd": 970.8,
+      "mean_true_taint_usd": 11821.9
+    },
+    {
+      "history_removed": 0.25,
+      "model": "fifo",
+      "wallets": 652,
+      "point_within_1pct": 28.2,
+      "mean_abs_error_usd": 2812.1,
+      "mean_true_taint_usd": 16704.0
+    },
+    {
+      "history_removed": 0.5,
+      "model": "haircut",
+      "wallets": 962,
+      "point_within_1pct": 14.8,
+      "mean_abs_error_usd": 1128.3,
+      "mean_true_taint_usd": 11821.9
+    },
+    {
+      "history_removed": 0.5,
+      "model": "fifo",
+      "wallets": 657,
+      "point_within_1pct": 26.6,
+      "mean_abs_error_usd": 3239.6,
+      "mean_true_taint_usd": 16576.9
+    },
+    {
+      "history_removed": 0.75,
+      "model": "haircut",
+      "wallets": 962,
+      "point_within_1pct": 13.6,
+      "mean_abs_error_usd": 1595.0,
+      "mean_true_taint_usd": 11821.9
+    },
+    {
+      "history_removed": 0.75,
+      "model": "fifo",
+      "wallets": 674,
+      "point_within_1pct": 25.1,
+      "mean_abs_error_usd": 4277.6,
+      "mean_true_taint_usd": 16158.8
+    },
+    {
+      "history_removed": 1.0,
+      "model": "haircut",
+      "wallets": 962,
+      "point_within_1pct": 11.5,
+      "mean_abs_error_usd": 2788.2,
+      "mean_true_taint_usd": 11821.9
+    },
+    {
+      "history_removed": 1.0,
+      "model": "fifo",
+      "wallets": 734,
+      "point_within_1pct": 18.5,
+      "mean_abs_error_usd": 6656.7,
+      "mean_true_taint_usd": 14837.9
+    }
+  ],
+  "same_block": {
+    "haircut": {
+      "trials": 200,
+      "followed_pct": 3.0
+    },
+    "fifo": {
+      "trials": 200,
+      "followed_pct": 3.0
+    }
+  },
+  "risk_monotonicity": {
+    "trials": 20000,
+    "score_fell_pct": 45.63,
+    "mean_drop": 7.18,
+    "largest_drop": 74.87
+  },
+  "risk_scenarios": [
+    {
+      "scenario": "Mixer, 1 hop",
+      "score": 95.0,
+      "level": "critical",
+      "active": {
+        "mixer_interaction": 95.0
+      }
+    },
+    {
+      "scenario": "Mixer, 2 hops",
+      "score": 50.0,
+      "level": "medium",
+      "active": {
+        "mixer_interaction": 50.0
+      }
+    },
+    {
+      "scenario": "Mixer, 1 hop + contract calls",
+      "score": 92.58,
+      "level": "critical",
+      "active": {
+        "mixer_interaction": 95.0,
+        "contract_interaction": 30
+      }
+    },
+    {
+      "scenario": "Mixer, 1 hop + round amounts",
+      "score": 95.0,
+      "level": "critical",
+      "active": {
+        "mixer_interaction": 95.0,
+        "round_amounts": 60
+      }
+    },
+    {
+      "scenario": "Mixer, 1 hop + dusting",
+      "score": 95.0,
+      "level": "critical",
+      "active": {
+        "mixer_interaction": 95.0,
+        "dusting_attack": 30
+      }
+    },
+    {
+      "scenario": "Round amounts",
+      "score": 60,
+      "level": "high",
+      "active": {
+        "round_amounts": 60
+      }
+    },
+    {
+      "scenario": "Large transfer",
+      "score": 50,
+      "level": "medium",
+      "active": {
+        "large_value_transfer": 50
+      }
+    },
+    {
+      "scenario": "Dusting",
+      "score": 30,
+      "level": "low",
+      "active": {
+        "dusting_attack": 30
+      }
+    }
+  ],
+  "token_decimals": {
+    "USDT, four transfers of 1,000,000": {
+      "dusting_attack": 30
+    },
+    "WBTC, four transfers of 5": {
+      "dusting_attack": 30
+    },
+    "TRX, four transfers of 5,000,000": {
+      "dusting_attack": 30
+    },
+    "BTC, four transfers of 5": {
+      "dusting_attack": 30
+    }
+  },
+  "access_control": {
+    "operations": 76,
+    "require_sign_in": 6,
+    "open": 70,
+    "open_routes": [
+      "GET /health",
+      "GET /health/ready",
+      "GET /health/live",
+      "POST /auth/login",
+      "POST /auth/refresh",
+      "POST /auth/logout",
+      "POST /cases",
+      "GET /cases",
+      "GET /cases/{case_id}",
+      "PATCH /cases/{case_id}",
+      "DELETE /cases/{case_id}",
+      "POST /wallets",
+      "GET /wallets",
+      "GET /wallets/{wallet_id}",
+      "PATCH /wallets/{wallet_id}",
+      "DELETE /wallets/{wallet_id}",
+      "POST /investigations",
+      "GET /investigations",
+      "GET /investigations/{investigation_id}",
+      "PATCH /investigations/{investigation_id}",
+      "GET /reports/tasks/{task_id}",
+      "POST /reports",
+      "GET /reports",
+      "GET /reports/{report_id}",
+      "POST /reports/draft-statutory-notice",
+      "GET /reports/{report_id}/download",
+      "POST /analysis/wallets/validate",
+      "POST /analysis/cases/{case_id}/wallets/analyze",
+      "GET /analysis/tasks/{task_id}",
+      "POST /analysis/wallets/{wallet_id}/trace",
+      "GET /analysis/wallets/{wallet_id}/transactions",
+      "GET /analysis/chains",
+      "POST /graph/wallets/sync",
+      "POST /graph/subgraph",
+      "POST /graph/wallets/{wallet_id}/paths-to-vasp",
+      "POST /graph/wallets/{wallet_id}/mixer-check",
+      "POST /graph/patterns/detect",
+      "POST /graph/clusters/detect",
+      "GET /graph/wallets/{wallet_id}/stats",
+      "GET /graph/wallets/{wallet_id}/centrality",
+      "GET /graph/wallets/{wallet_id}/temporal-flow",
+      "POST /graph/entities/lookup",
+      "POST /graph/entities/enrich",
+      "POST /graph/entities/sync",
+      "GET /graph/health",
+      "GET /risk/wallets/{wallet_id}/assess",
+      "POST /risk/wallets/{wallet_id}/assess",
+      "GET /risk/wallets/{wallet_id}/attribution",
+      "POST /risk/wallets/{wallet_id}/attribute",
+      "POST /risk/reports/generate",
+      "GET /risk/reports/{report_id}/download",
+      "GET /risk/cases/{case_id}/risk-summary",
+      "POST /risk/cases/{case_id}/sync-risk",
+      "POST /risk/sync-all",
+      "POST /forensics/cases/{case_id}/taint",
+      "POST /forensics/cases/{case_id}/clusters",
+      "GET /forensics/cases/{case_id}/wallet-role",
+      "POST /forensics/cases/{case_id}/motifs",
+      "POST /forensics/cases/{case_id}/flow",
+      "POST /forensics/cases/{case_id}/bridge-matches",
+      "POST /forensics/cases/{case_id}/p2p-correlation",
+      "POST /forensics/cases/{case_id}/evidence-certificate",
+      "POST /forensics/cases/{case_id}/evidence-certificate.pdf",
+      "GET /forensics/cases/{case_id}/summary",
+      "POST /ai/query",
+      "POST /ai/chat",
+      "GET /ai/chat/history/{session_id}",
+      "DELETE /ai/chat/history/{session_id}",
+      "GET /ai/capabilities",
+      "POST /ai/generate-narrative"
+    ]
+  },
+  "evidence_manifest": {
+    "trials_per_change": 200,
+    "detected_pct": {
+      "modify": 100.0,
+      "delete": 100.0,
+      "swap": 100.0,
+      "append": 100.0
+    },
+    "duplicate_last_record_root_unchanged": true,
+    "timings": [
+      {
+        "records": 100,
+        "build_ms": 0.69,
+        "verify_ms": 0.69
+      },
+      {
+        "records": 1000,
+        "build_ms": 7.2,
+        "verify_ms": 7.16
+      },
+      {
+        "records": 10000,
+        "build_ms": 72.42,
+        "verify_ms": 70.58
+      }
+    ]
+  }
+}
