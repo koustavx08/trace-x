@@ -68,6 +68,8 @@ class ChatMessage(BaseModel):
 
 class ChatSession(BaseModel):
     session_id: str
+    #: users.id of the person who started the conversation.
+    owner_id: str | None = None
     case_id: str | None = None
     messages: list[ChatMessage] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=datetime.utcnow)

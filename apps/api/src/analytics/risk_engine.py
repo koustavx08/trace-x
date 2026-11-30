@@ -1,9 +1,12 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from enum import Enum
 from typing import Any
 
 import structlog
+
+from src.core.units import ETHER_CHAINS, transaction_amount
 
 from ..graph.models import ConfidenceLevel, EntityType, GraphTransaction, GraphWallet
 
@@ -112,6 +115,13 @@ RISK_WEIGHTS = {
     RiskFactorType.DUSTING_ATTACK: 0.02,
 }
 
+#: Size thresholds. On ether chains they apply to the native-coin amount;
+#: elsewhere, and for tokens, to the USD value.
+LARGE_TRANSFER_ETH = 100
+LARGE_TRANSFER_USD = 250_000
+DUST_MAX_ETH = 0.0001
+DUST_MAX_USD = 0.25
+
 SEVERITY_THRESHOLDS = {
     RiskSeverity.CRITICAL: 80,
     RiskSeverity.HIGH: 60,
@@ -171,7 +181,7 @@ class RiskScoringEngine:
         elevated_factors.extend(await self._check_high_risk_entities(wallet, entity_data))
         elevated_factors.extend(await self._check_peel_chain(wallet, transactions, graph_context))
         elevated_factors.extend(await self._check_rapid_movement(transactions))
-        elevated_factors.extend(await self._check_round_amounts(transactions))
+        elevated_factors.extend(await self._check_round_amounts(transactions, wallet.chain))
         elevated_factors.extend(
             await self._check_large_transfers(transactions, wallet, entity_data)
         )
@@ -179,7 +189,7 @@ class RiskScoringEngine:
         elevated_factors.extend(await self._check_contract_interactions(transactions))
         elevated_factors.extend(await self._check_new_wallet(wallet))
         elevated_factors.extend(await self._check_low_liquidity_tokens(transactions))
-        elevated_factors.extend(await self._check_dusting_attacks(transactions))
+        elevated_factors.extend(await self._check_dusting_attacks(transactions, wallet.chain))
 
         # Map highest severity/score factor for each elevated factor type
         elevated_map: dict[RiskFactorType, RiskFactor] = {}
@@ -408,17 +418,16 @@ class RiskScoringEngine:
 
         return factors
 
-    async def _check_round_amounts(self, transactions: list[GraphTransaction]) -> list[RiskFactor]:
+    async def _check_round_amounts(
+        self, transactions: list[GraphTransaction], chain: str = "ethereum"
+    ) -> list[RiskFactor]:
         factors: list[RiskFactor] = []
 
         round_txs = []
         for tx in transactions:
-            try:
-                value = float(tx.value) / 1e18 if tx.value.isdigit() else 0
-                if value > 0 and value == int(value) and value >= 1:
-                    round_txs.append((tx, value))
-            except (ValueError, AttributeError):
-                continue
+            amount = transaction_amount(tx, chain)
+            if amount is not None and amount >= 1 and amount == amount.to_integral_value():
+                round_txs.append((tx, float(amount)))
 
         if len(round_txs) >= 3:
             values = [v for _, v in round_txs]
@@ -430,7 +439,7 @@ class RiskScoringEngine:
                     severity=RiskSeverity.MEDIUM if len(round_txs) >= 5 else RiskSeverity.LOW,
                     score=60 if len(round_txs) >= 5 else 35,
                     weight=RISK_WEIGHTS[RiskFactorType.ROUND_AMOUNTS],
-                    description=f"{len(round_txs)} transactions with round ETH amounts ({unique_values} unique values)",
+                    description=f"{len(round_txs)} transactions with round amounts ({unique_values} unique values)",
                     evidence={
                         "round_transaction_count": len(round_txs),
                         "unique_amounts": unique_values,
@@ -612,30 +621,42 @@ class RiskScoringEngine:
             ):
                 return factors
 
-        large_txs = []
+        chain = (wallet.chain if wallet else "ethereum").lower()
+        large_eth: list[tuple[GraphTransaction, float]] = []
+        large_usd: list[tuple[GraphTransaction, float]] = []
         for tx in transactions:
-            try:
-                value = float(tx.value) / 1e18 if tx.value.isdigit() else 0
-                if value >= 100:
-                    large_txs.append((tx, value))
-            except (ValueError, AttributeError):
-                continue
+            if chain in ETHER_CHAINS and not tx.token_address:
+                amount = transaction_amount(tx, chain)
+                if amount is not None and amount >= LARGE_TRANSFER_ETH:
+                    large_eth.append((tx, float(amount)))
+            elif tx.value_usd is not None and float(tx.value_usd) >= LARGE_TRANSFER_USD:
+                large_usd.append((tx, float(tx.value_usd)))
 
+        large_txs = [*large_eth, *large_usd]
         if large_txs:
-            max_value = max(v for _, v in large_txs)
-            total_value = sum(v for _, v in large_txs)
+            max_eth = max((v for _, v in large_eth), default=0.0)
+            max_usd = max((v for _, v in large_usd), default=0.0)
+            very_large = max_eth >= 10 * LARGE_TRANSFER_ETH or max_usd >= 10 * LARGE_TRANSFER_USD
+            largest = " and ".join(
+                text
+                for present, text in (
+                    (large_eth, f"{max_eth:.2f} ETH"),
+                    (large_usd, f"${max_usd:,.0f}"),
+                )
+                if present
+            )
 
             factors.append(
                 RiskFactor(
                     factor_type=RiskFactorType.LARGE_VALUE_TRANSFER,
-                    severity=RiskSeverity.HIGH if max_value >= 1000 else RiskSeverity.MEDIUM,
-                    score=70 if max_value >= 1000 else 50,
+                    severity=RiskSeverity.HIGH if very_large else RiskSeverity.MEDIUM,
+                    score=70 if very_large else 50,
                     weight=RISK_WEIGHTS[RiskFactorType.LARGE_VALUE_TRANSFER],
-                    description=f"{len(large_txs)} large transfers (>100 ETH), max: {max_value:.2f} ETH",
+                    description=f"{len(large_txs)} large transfers, largest {largest}",
                     evidence={
                         "large_transfer_count": len(large_txs),
-                        "max_value_eth": max_value,
-                        "total_value_eth": total_value,
+                        "max_value_eth": max_eth if large_eth else None,
+                        "max_value_usd": max_usd if large_usd else None,
                         "tx_hashes": [tx.tx_hash for tx, _ in large_txs[:5]],
                     },
                     confidence=ConfidenceLevel.HIGH_CONFIDENCE,
@@ -755,17 +776,17 @@ class RiskScoringEngine:
         return factors
 
     async def _check_dusting_attacks(
-        self, transactions: list[GraphTransaction]
+        self, transactions: list[GraphTransaction], chain: str = "ethereum"
     ) -> list[RiskFactor]:
         factors: list[RiskFactor] = []
         dust_txs = []
         for tx in transactions:
-            try:
-                val = float(tx.value) / 1e18 if tx.value.isdigit() else 0.0
-                if 0 < val <= 0.0001:
+            if chain.lower() in ETHER_CHAINS and not tx.token_address:
+                amount = transaction_amount(tx, chain)
+                if amount is not None and 0 < amount <= Decimal(str(DUST_MAX_ETH)):
                     dust_txs.append(tx)
-            except Exception:
-                continue
+            elif tx.value_usd is not None and 0 < float(tx.value_usd) <= DUST_MAX_USD:
+                dust_txs.append(tx)
 
         if len(dust_txs) >= 4:
             factors.append(
@@ -774,7 +795,7 @@ class RiskScoringEngine:
                     severity=RiskSeverity.LOW,
                     score=30,
                     weight=RISK_WEIGHTS[RiskFactorType.DUSTING_ATTACK],
-                    description=f"Dusting activity: {len(dust_txs)} micro-transactions (<= 0.0001 ETH) detected",
+                    description=f"Dusting activity: {len(dust_txs)} micro-transactions detected",
                     evidence={"dust_count": len(dust_txs)},
                     confidence=ConfidenceLevel.PROBABLE,
                 )
@@ -782,20 +803,36 @@ class RiskScoringEngine:
         return factors
 
     def _calculate_overall_score(self, factors: list[RiskFactor]) -> float:
-        active_factors = [f for f in factors if f.score > 0]
-        if not active_factors:
+        """Aggregate factor scores so that more evidence never lowers the result.
+
+        One factor m is taken at face value and every other factor j closes a
+        share w_j * s_j / 100 of the gap that remains up to 100:
+
+            R_m = 100 - (100 - s_m) * prod_{j != m} (1 - w_j * s_j / 100)
+
+        The score is the largest R_m. Each R_m is non-decreasing in every score
+        and in every added factor, so their maximum is too. A single factor
+        scores exactly its own value, and the result lies between the strongest
+        factor and 100.
+        """
+        active = [f for f in factors if f.score > 0]
+        if not active:
             return 0.0
 
-        total_weighted = sum(f.weighted_score for f in active_factors)
-        total_weight = sum(f.weight for f in active_factors)
+        scores = [min(float(f.score), 100.0) for f in active]
+        keeps = [
+            1.0 - min(max(f.weight, 0.0), 1.0) * s / 100.0
+            for f, s in zip(active, scores, strict=True)
+        ]
 
-        if total_weight == 0:
-            return 0.0
-
-        base_score = total_weighted / total_weight
-        max_possible = max(f.score for f in active_factors)
-
-        return min(base_score * 1.1, max_possible, 100.0)
+        best = 0.0
+        for lead, score in enumerate(scores):
+            remaining = 100.0 - score
+            for other, keep in enumerate(keeps):
+                if other != lead:
+                    remaining *= keep
+            best = max(best, 100.0 - remaining)
+        return min(best, 100.0)
 
     def _score_to_severity(self, score: float) -> RiskSeverity:
         for severity, threshold in sorted(SEVERITY_THRESHOLDS.items(), key=lambda x: -x[1]):
@@ -839,8 +876,10 @@ class RiskScoringEngine:
         return (
             "Risk scoring uses weighted factor analysis with 12 risk factor types. "
             "Each factor has a base score (0-100) and weight reflecting its predictive value for illicit activity. "
-            "Overall score is weighted average capped at maximum factor score. "
-            "Severity thresholds: CRITICAL>=80, HIGH>=60, MEDIUM>=40, LOW>=20, INFO<20. "
+            "The overall score starts from one factor at face value and lets every other factor "
+            "close a weighted share of the remaining gap to 100, taking the largest such result, "
+            "so additional adverse evidence never lowers the score. "
+            "Severity thresholds: CRITICAL>=80, HIGH>=60, MEDIUM>=40, LOW>=5, INFO<5. "
             "Confidence levels indicate evidence quality: CONFIRMED (verified), HIGH_CONFIDENCE (strong heuristic), "
             "PROBABLE (single strong signal), UNKNOWN (insufficient evidence)."
         )

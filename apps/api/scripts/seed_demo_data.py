@@ -550,15 +550,6 @@ async def seed_neo4j():
                     },
                 )
             )
-            # Both endpoints are on the transaction's own chain (cross-chain
-            # movement is modelled as a deposit tx plus a separate mint tx),
-            # so both links match.
-            await graph_repository.link_wallet_transaction(
-                tx.from_address, tx.chain, tx.tx_hash, "sent"
-            )
-            await graph_repository.link_wallet_transaction(
-                tx.to_address, tx.chain, tx.tx_hash, "received"
-            )
 
     print(
         f"Neo4j seeding completed: {len(merged)} wallets, "

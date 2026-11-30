@@ -24,6 +24,7 @@ investigator corroborates it with KYC or exchange records.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Generic, TypeVar
@@ -43,6 +44,18 @@ logger = structlog.get_logger(__name__)
 _TIME_WEIGHT = 0.4
 _VALUE_WEIGHT = 0.6
 
+#: Confidence for two legs that carry the same bridge-issued identifier. Not 1.0:
+#: the identifier is only as sound as the decoding that supplied it.
+_IDENTIFIER_CONFIDENCE = 0.99
+
+#: How much of the remaining doubt is removed when the deposit's sender is also
+#: the recipient on the far chain.
+_SAME_ADDRESS_BOOST = 0.5
+
+METHOD_IDENTIFIER = "identifier"
+METHOD_SAME_ADDRESS = "same_address_time_value"
+METHOD_TIME_VALUE = "time_value"
+
 _T = TypeVar("_T")
 
 
@@ -61,6 +74,10 @@ class BridgeMatch:
     elapsed_seconds: float
     confidence: float
     bridge_address: str | None
+    #: Which evidence produced the pairing; see the METHOD_ constants.
+    method: str = METHOD_TIME_VALUE
+    bridge_protocol: str | None = None
+    bridge_reference: str | None = None
 
 
 @dataclass(frozen=True)
@@ -153,6 +170,88 @@ def _greedy_assign(candidates: list[_Candidate[_T]]) -> list[_T]:
     return chosen
 
 
+def _bridge_key(transfer: Transfer) -> tuple[str, str] | None:
+    """(protocol, reference) when the leg carries a usable bridge identifier."""
+    protocol = (transfer.bridge_protocol or "").strip().lower()
+    reference = (transfer.bridge_reference or "").strip().lower()
+    return (protocol, reference) if protocol and reference else None
+
+
+def _crosses_chains(source: Transfer, destination: Transfer) -> bool:
+    # A hop that lands on the chain it started from is not a bridge.
+    return source.chain.strip().lower() != destination.chain.strip().lower()
+
+
+def _bridge_match(
+    source: Transfer,
+    destination: Transfer,
+    *,
+    confidence: float,
+    method: str,
+    bridge_address: str | None,
+) -> BridgeMatch:
+    key = _bridge_key(source) if method == METHOD_IDENTIFIER else None
+    return BridgeMatch(
+        source_chain=source.chain,
+        source_tx=source.tx_hash,
+        source_address=source.from_address,
+        destination_chain=destination.chain,
+        destination_tx=destination.tx_hash,
+        destination_address=destination.to_address,
+        value_usd=source.value_usd,
+        # Fees come out of the deposit, so the deposit is the baseline.
+        value_delta_pct=round(
+            abs(destination.value_usd - source.value_usd) / source.value_usd * 100.0, 4
+        ),
+        elapsed_seconds=(destination.timestamp - source.timestamp).total_seconds(),
+        confidence=confidence,
+        bridge_address=bridge_address,
+        method=method,
+        bridge_protocol=key[0] if key else None,
+        bridge_reference=key[1] if key else None,
+    )
+
+
+def _match_by_identifier(
+    sources: Sequence[Transfer],
+    destinations: Sequence[Transfer],
+    window_seconds: int,
+) -> list[_Candidate[BridgeMatch]]:
+    by_key: dict[tuple[str, str], list[int]] = {}
+    for j, destination in enumerate(destinations):
+        key = _bridge_key(destination)
+        if key is not None:
+            by_key.setdefault(key, []).append(j)
+
+    candidates: list[_Candidate[BridgeMatch]] = []
+    for i, source in enumerate(sources):
+        key = _bridge_key(source)
+        if key is None:
+            continue
+        for j in by_key.get(key, ()):
+            destination = destinations[j]
+            elapsed = (destination.timestamp - source.timestamp).total_seconds()
+            if not _crosses_chains(source, destination) or not 0 <= elapsed <= window_seconds:
+                continue
+            candidates.append(
+                _Candidate(
+                    # Earliest arrival first should a reference ever repeat.
+                    score=-elapsed,
+                    tie_key=(source.tx_hash, destination.tx_hash),
+                    left=i,
+                    right=j,
+                    payload=_bridge_match(
+                        source,
+                        destination,
+                        confidence=_IDENTIFIER_CONFIDENCE,
+                        method=METHOD_IDENTIFIER,
+                        bridge_address=None,
+                    ),
+                )
+            )
+    return candidates
+
+
 def match_bridge_transfers(
     outbound: Sequence[Transfer],
     inbound: Sequence[Transfer],
@@ -160,22 +259,30 @@ def match_bridge_transfers(
     window_seconds: int = 3600,
     value_tolerance_pct: float = 2.0,
     bridge_addresses: Collection[str] | None = None,
+    identifier_window_seconds: int = 691200,
+    strict_identifiers: bool = True,
 ) -> list[BridgeMatch]:
     """Pair a lock/deposit leg on one chain with its mint/unlock leg on another.
 
     `outbound` holds the legs that enter the bridge, `inbound` the legs that
-    leave it on the far side. A pairing is admissible only when the mint lands
-    after the deposit and inside `window_seconds`, the USD-normalised values
-    agree within `value_tolerance_pct` (bridge and relayer fees make them
-    close, never equal), the two legs sit on different chains, and -- when an
-    allowlist is supplied -- the deposit's counterparty is a known bridge
-    contract.
+    leave it on the far side. Two passes are made.
 
-    Results are returned strongest-first.
+    1. Legs carrying the same bridge protocol and reference are paired on that
+       identifier alone. The value difference is reported, not filtered, and the
+       arrival may be up to `identifier_window_seconds` later (eight days, which
+       covers a seven-day challenge period).
+    2. The remaining legs are paired on evidence that is only circumstantial:
+       the arrival follows within `window_seconds`, the USD values agree within
+       `value_tolerance_pct` and, when an allowlist is supplied, the deposit's
+       counterparty is a known bridge contract. A pair whose destination is the
+       sender's own address ranks above any pair without that link. Two legs
+       that both carry identifiers, and different ones, are never paired. With
+       `strict_identifiers` (the default) a deposit that carries an identifier
+       is paired on it or not at all: when no arrival bears the same identifier,
+       reporting nothing is safer than guessing from time and value.
+
+    Identifier matches are returned first, then the rest strongest-first.
     """
-    if window_seconds <= 0:
-        return []
-
     known_bridges: set[str] | None = None
     if bridge_addresses is not None:
         known_bridges = {
@@ -189,35 +296,54 @@ def match_bridge_transfers(
     if not sources or not destinations:
         return []
 
+    identified = _greedy_assign(
+        _match_by_identifier(sources, destinations, identifier_window_seconds)
+    )
+    used_sources = {(m.source_chain, m.source_tx) for m in identified}
+    used_destinations = {(m.destination_chain, m.destination_tx) for m in identified}
+
+    # Arrivals in time order, so that each deposit is compared only with the
+    # releases inside its window instead of with every release in the case.
+    by_time = sorted(range(len(destinations)), key=lambda j: destinations[j].timestamp)
+    arrival_times = [destinations[j].timestamp for j in by_time]
+
     candidates: list[_Candidate[BridgeMatch]] = []
-    for i, source in enumerate(sources):
+    for i, source in enumerate(sources if window_seconds > 0 else ()):
+        if (source.chain, source.tx_hash) in used_sources:
+            continue
+        source_key = _bridge_key(source)
+        if strict_identifiers and source_key:
+            continue
         # The deposit leg's counterparty IS the bridge contract; anything else
         # is an ordinary transfer that merely happens to look like a hop.
         if known_bridges is not None and source.to_address not in known_bridges:
             continue
-        for j, destination in enumerate(destinations):
-            # A hop that lands on the chain it started from is not a bridge.
-            if source.chain.strip().lower() == destination.chain.strip().lower():
-                continue
+        for position in range(bisect_left(arrival_times, source.timestamp), len(by_time)):
+            destination = destinations[by_time[position]]
             elapsed = (destination.timestamp - source.timestamp).total_seconds()
-            if elapsed < 0 or elapsed > window_seconds:
+            if elapsed > window_seconds:
+                break
+            if not _crosses_chains(source, destination):
                 continue
-            # Fees come out of the deposit, so the deposit is the baseline.
+            j = by_time[position]
             delta_pct = abs(destination.value_usd - source.value_usd) / source.value_usd * 100.0
             if delta_pct > value_tolerance_pct:
                 continue
+            if (destination.chain, destination.tx_hash) in used_destinations:
+                continue
+            destination_key = _bridge_key(destination)
+            if source_key and destination_key and source_key != destination_key:
+                continue
 
-            match = BridgeMatch(
-                source_chain=source.chain,
-                source_tx=source.tx_hash,
-                source_address=source.from_address,
-                destination_chain=destination.chain,
-                destination_tx=destination.tx_hash,
-                destination_address=destination.to_address,
-                value_usd=source.value_usd,
-                value_delta_pct=round(delta_pct, 4),
-                elapsed_seconds=elapsed,
-                confidence=_confidence(elapsed, window_seconds, delta_pct, value_tolerance_pct),
+            confidence = _confidence(elapsed, window_seconds, delta_pct, value_tolerance_pct)
+            same_address = source.from_address == destination.to_address
+            if same_address:
+                confidence = round(confidence + (1.0 - confidence) * _SAME_ADDRESS_BOOST, 4)
+            match = _bridge_match(
+                source,
+                destination,
+                confidence=confidence,
+                method=METHOD_SAME_ADDRESS if same_address else METHOD_TIME_VALUE,
                 # Named only when an allowlist confirmed it: otherwise the
                 # counterparty is an unverified guess and must not be reported
                 # as an identified bridge contract.
@@ -225,7 +351,7 @@ def match_bridge_transfers(
             )
             candidates.append(
                 _Candidate(
-                    score=match.confidence,
+                    score=match.confidence + (1.0 if same_address else 0.0),
                     tie_key=(source.tx_hash, destination.tx_hash),
                     left=i,
                     right=j,
@@ -233,11 +359,12 @@ def match_bridge_transfers(
                 )
             )
 
-    matches = _greedy_assign(candidates)
+    matches = [*identified, *_greedy_assign(candidates)]
     logger.debug(
         "bridge_matching_complete",
         outbound_legs=len(sources),
         inbound_legs=len(destinations),
+        identified=len(identified),
         candidates=len(candidates),
         matches=len(matches),
         window_seconds=window_seconds,
@@ -324,6 +451,9 @@ def correlate_fiat_to_chain(
 
 
 __all__ = [
+    "METHOD_IDENTIFIER",
+    "METHOD_SAME_ADDRESS",
+    "METHOD_TIME_VALUE",
     "BridgeMatch",
     "FiatCorrelation",
     "correlate_fiat_to_chain",

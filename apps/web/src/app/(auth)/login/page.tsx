@@ -22,6 +22,18 @@ const DEMO_PROFILES = [
   { label: "SUPERVISOR & ADMIN", email: "supervisor@tracex.gov", password: "tracex-demo-password", role: "Supervisor & Admin" },
 ];
 
+function describeLoginError(err: unknown): string {
+  if (err instanceof AxiosError) {
+    if (!err.response) {
+      return "Cannot reach the TRACE-X API. Check that the backend is running.";
+    }
+    if (err.response.status === 429) {
+      return "Too many sign-in attempts. Wait a minute and try again.";
+    }
+  }
+  return "Sign-in failed. Check the email and password.";
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const login = useAuthStore((state) => state.login);
@@ -49,43 +61,11 @@ export default function LoginPage() {
         ? new URLSearchParams(window.location.search).get("from")
         : null) || "/dashboard";
 
-    if (typeof document !== "undefined") {
-      document.cookie = "tracex_auth=1; Path=/; Max-Age=604800; SameSite=Lax";
-    }
-
     try {
       await login(values);
       router.push(targetUrl);
     } catch (err) {
-      // Offline fallback: set role & profile dynamically based on input email
-      const emailLower = values.email.toLowerCase();
-      let role = "analyst";
-      let fullName = "Senior Analyst A";
-
-      if (emailLower.includes("admin") || emailLower.includes("supervisor")) {
-        role = "supervisor_admin";
-        fullName = "Supervisor & System Admin";
-      } else if (emailLower.includes("analyst")) {
-        role = "analyst";
-        fullName = "Senior Analyst A";
-      } else {
-        const parts = values.email.split("@")[0].replace(/[._]/g, " ");
-        fullName = parts.charAt(0).toUpperCase() + parts.slice(1);
-      }
-
-      useAuthStore.setState({
-        isAuthenticated: true,
-        user: {
-          id: `demo-user-${role}`,
-          email: values.email,
-          full_name: fullName,
-          role: role,
-          is_active: true,
-          created_at: new Date().toISOString(),
-        },
-      });
-
-      router.push(targetUrl);
+      setServerError(describeLoginError(err));
     }
   };
 

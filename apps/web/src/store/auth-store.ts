@@ -44,57 +44,23 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       isAuthenticated: false,
 
+      // Signing in either succeeds against the API or throws. Every data
+      // route requires a session, so there is no signed-in state without one.
       login: async (credentials: LoginCredentials) => {
-        const emailLower = credentials.email.toLowerCase();
-        let fallbackRole = "analyst";
-        let fallbackName = "Senior Analyst A";
-
-        if (emailLower.includes("admin") || emailLower.includes("supervisor")) {
-          fallbackRole = "supervisor_admin";
-          fallbackName = "Supervisor & System Admin";
-        } else if (emailLower.includes("analyst")) {
-          fallbackRole = "analyst";
-          fallbackName = "Senior Forensic Analyst";
-        } else {
-          const parts = credentials.email.split("@")[0].replace(/[._]/g, " ");
-          fallbackName = parts.charAt(0).toUpperCase() + parts.slice(1);
-        }
-
-        const fallbackUser: AuthUser = {
-          id: `usr-${fallbackRole}-${Date.now().toString().slice(-4)}`,
-          email: credentials.email,
-          full_name: fallbackName,
-          role: fallbackRole,
-          is_active: true,
-          created_at: new Date().toISOString(),
-        };
+        await axios.post(`${API_URL}/auth/login`, credentials, {
+          withCredentials: true,
+          headers: { "Content-Type": "application/json" },
+        });
+        const me = await axios.get<AuthUser>(`${API_URL}/auth/me`, {
+          withCredentials: true,
+        });
 
         if (typeof document !== "undefined") {
+          // UI hint for middleware.ts when the API is on another host; it
+          // grants nothing by itself.
           document.cookie = "tracex_auth=1; Path=/; Max-Age=604800; SameSite=Lax";
         }
-
-        try {
-          await axios.post(`${API_URL}/auth/login`, credentials, {
-            withCredentials: true,
-            headers: { "Content-Type": "application/json" },
-          });
-
-          set({ isAuthenticated: true });
-
-          try {
-            const me = await axios.get<AuthUser>(`${API_URL}/auth/me`, {
-              withCredentials: true,
-            });
-            set({ user: me.data });
-          } catch {
-            // Non-fatal: if /auth/me isn't returning data, use fallback profile
-            set({ user: fallbackUser });
-          }
-        } catch (err) {
-          // Store fallback user state so offline demo mode functions seamlessly
-          set({ isAuthenticated: true, user: fallbackUser });
-          throw err;
-        }
+        set({ isAuthenticated: true, user: me.data });
       },
 
       logout: async () => {

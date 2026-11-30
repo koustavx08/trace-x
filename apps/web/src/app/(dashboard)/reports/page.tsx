@@ -144,7 +144,7 @@ export default function ReportsPage() {
                       <TableCell className="text-slate-600 dark:text-slate-400 text-xs">{formatRelativeTime(r.created_at)}</TableCell>
                       <TableCell className="text-right">
                         <a
-                          href={`/api/reports/${r.id}/download`}
+                          href={reportsApi.getDownloadUrl(r.id)}
                           target="_blank"
                           rel="noopener noreferrer"
                           download

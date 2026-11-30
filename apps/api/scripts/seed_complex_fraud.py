@@ -44,6 +44,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.core.config import get_settings
+from src.core.units import UNIT_DECIMAL, VALUE_UNIT_KEY
 from src.graph.client import Neo4jClient
 from src.graph.models import (
     ConfidenceLevel,
@@ -72,6 +73,13 @@ settings = get_settings()
 # Constants
 # ---------------------------------------------------------------------------
 SYNTHETIC_MARKER = "SYNTHETIC_DEMO_COMPLEX_FRAUD"
+
+#: Fixed prices used to turn the scenario's USD figures into asset amounts.
+SYNTHETIC_PRICES_USD = {"ETH": 2530.40, "BTC": 42500.00}
+
+
+def _asset_amount(tx_def: dict) -> str:
+    return f"{tx_def['usd'] / SYNTHETIC_PRICES_USD[tx_def['token']]:.8f}"
 
 
 # Realistic-looking addresses (deterministic from label so re-runs are stable)
@@ -309,7 +317,7 @@ async def _seed_transactions(lookup: dict[str, dict]) -> int:
             timestamp=timestamp,
             from_address=from_info["address"],
             to_address=to_info["address"],
-            value=str(tx_def["usd"]),
+            value=_asset_amount(tx_def),
             value_usd=float(tx_def["usd"]),
             token_address=None,
             token_symbol=tx_def["token"],
@@ -319,13 +327,12 @@ async def _seed_transactions(lookup: dict[str, dict]) -> int:
             is_suspicious=True,
             metadata={
                 "source": SYNTHETIC_MARKER,
+                VALUE_UNIT_KEY: UNIT_DECIMAL,
                 "note": tx_def["note"],
                 "layer": tx_def["note"].split()[0] if tx_def["note"] else "",
             },
         )
         await graph_repository.upsert_transaction(tx)
-        await graph_repository.link_wallet_transaction(from_info["address"], chain, h, "sent")
-        await graph_repository.link_wallet_transaction(to_info["address"], chain, h, "received")
         count += 1
     print(f"  ↳ Created {count} transaction nodes with SENT/RECEIVED links")
     return count
@@ -467,7 +474,7 @@ async def _seed_postgres(lookup: dict[str, dict]) -> None:
                     timestamp=tx_time,
                     from_address=from_info["address"],
                     to_address=to_info["address"],
-                    value=str(tx_def["usd"]),
+                    value=_asset_amount(tx_def),
                     value_usd=float(tx_def["usd"]),
                     token_address=None,
                     token_symbol=tx_def["token"],
@@ -475,6 +482,7 @@ async def _seed_postgres(lookup: dict[str, dict]) -> None:
                     is_suspicious=True,
                     transaction_metadata={
                         "source": SYNTHETIC_MARKER,
+                        VALUE_UNIT_KEY: UNIT_DECIMAL,
                         "note": tx_def["note"],
                     },
                     created_at=tx_time,

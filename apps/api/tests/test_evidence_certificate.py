@@ -11,6 +11,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
 from src.reports.evidence_certificate import (
     EMPTY_HASH,
     EvidenceRecord,
@@ -19,9 +21,11 @@ from src.reports.evidence_certificate import (
     canonical_json,
     generate_certificate_html,
     generate_certificate_pdf,
+    merkle_proof,
     merkle_root,
     sha256_of_record,
     verify_certificate,
+    verify_inclusion,
 )
 
 FIXED_TIME = datetime(2026, 3, 14, 9, 30, 0, tzinfo=UTC)
@@ -98,23 +102,51 @@ def test_sha256_of_record_is_stable_and_payload_sensitive():
     assert sha256_of_record(reordered) == sha256_of_record(record)
 
 
+def _leaf(digest: str) -> str:
+    return hashlib.sha256(b"\x00" + bytes.fromhex(digest)).hexdigest()
+
+
+def _node(left: str, right: str) -> str:
+    return hashlib.sha256(b"\x01" + bytes.fromhex(left) + bytes.fromhex(right)).hexdigest()
+
+
 def test_merkle_root_for_zero_one_two_three_and_four_records():
     hashes = [sha256_of_record(r) for r in _records(4)]
+    leaves = [_leaf(h) for h in hashes]
 
     assert merkle_root([]) == EMPTY_HASH
-    assert merkle_root(hashes[:1]) == hashes[0]
+    assert merkle_root(hashes[:1]) == leaves[0]
 
-    pair_01 = hashlib.sha256((hashes[0] + hashes[1]).encode()).hexdigest()
+    pair_01 = _node(leaves[0], leaves[1])
     assert merkle_root(hashes[:2]) == pair_01
 
-    # Odd level: the last node is duplicated to pair cleanly.
-    pair_22 = hashlib.sha256((hashes[2] + hashes[2]).encode()).hexdigest()
-    assert merkle_root(hashes[:3]) == hashlib.sha256((pair_01 + pair_22).encode()).hexdigest()
+    # Odd level: the unpaired node moves up unchanged.
+    assert merkle_root(hashes[:3]) == _node(pair_01, leaves[2])
+    assert merkle_root(hashes[:4]) == _node(pair_01, _node(leaves[2], leaves[3]))
 
-    pair_23 = hashlib.sha256((hashes[2] + hashes[3]).encode()).hexdigest()
-    assert merkle_root(hashes[:4]) == hashlib.sha256((pair_01 + pair_23).encode()).hexdigest()
 
-    assert merkle_root(hashes[:3]) != merkle_root(hashes[:4])
+def test_repeating_the_last_record_changes_the_merkle_root():
+    hashes = [sha256_of_record(r) for r in _records(3)]
+
+    assert merkle_root(hashes) != merkle_root([*hashes, hashes[-1]])
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5, 8, 13])
+def test_inclusion_proof_verifies_each_record_and_nothing_else(count):
+    hashes = [sha256_of_record(r) for r in _records(count)]
+    root = merkle_root(hashes)
+    stranger = sha256_of_record(replace(_record(0), record_id="0xnot-in-the-set"))
+
+    for index, digest in enumerate(hashes):
+        proof = merkle_proof(hashes, index)
+        assert len(proof) <= count.bit_length()
+        assert verify_inclusion(digest, proof, root)
+        assert not verify_inclusion(stranger, proof, root)
+
+
+def test_inclusion_proof_rejects_an_index_outside_the_record_set():
+    with pytest.raises(IndexError):
+        merkle_proof([sha256_of_record(_record(1))], 1)
 
 
 def test_hash_chain_links_each_entry_to_its_predecessor():

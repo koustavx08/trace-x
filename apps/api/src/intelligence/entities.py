@@ -69,6 +69,20 @@ class EntityIntelligence:
         logger.info("loaded_known_entities", count=len(entities))
         return entities
 
+    async def known_service_addresses(self) -> set[str]:
+        """Addresses of shared public services in the built-in lists (no network).
+
+        Paying, or being paid by, one of these says nothing about common
+        ownership, so the clustering heuristics skip them.
+        """
+        records = [
+            *await self._load_major_exchanges(),
+            *await self._load_known_mixers(),
+            *await self._load_bridges(),
+            *await self._load_defi_protocols(),
+        ]
+        return {record.address for record in records}
+
     async def _load_major_exchanges(self) -> list[EntityRecord]:
         exchanges: list[dict[str, Any]] = [
             {

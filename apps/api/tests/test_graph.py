@@ -15,7 +15,7 @@ cleanly if one isn't available (see tests/fixtures_db.py).
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-from fixtures_db import api_client, db_session  # noqa: F401
+from fixtures_db import anon_client, api_client, db_session  # noqa: F401
 
 import src.api.v1.graph as graph_module
 

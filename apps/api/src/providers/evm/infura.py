@@ -4,6 +4,8 @@ from typing import Any
 
 import structlog
 
+from src.core.units import UNIT_BASE, VALUE_UNIT_KEY
+
 from ..base import BlockchainTransaction, WalletBalance
 from .base import EVMProvider
 
@@ -82,7 +84,11 @@ class InfuraProvider(EVMProvider):
             value=value,
             token_address=log.get("address"),
             method="transfer",
-            metadata={"log_index": log.get("logIndex"), "source": "eth_getLogs"},
+            metadata={
+                "log_index": log.get("logIndex"),
+                "source": "eth_getLogs",
+                VALUE_UNIT_KEY: UNIT_BASE,
+            },
         )
 
     async def get_transactions_by_address(

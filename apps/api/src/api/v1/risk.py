@@ -7,12 +7,13 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.analytics import attribution_engine, risk_scoring_engine
+from src.auth import get_current_user, require_supervisor
 from src.core import NotFoundError, get_session
 from src.core.logging import get_logger
 from src.graph.models import ConfidenceLevel, EntityType, GraphTransaction, GraphWallet
 from src.graph.queries import graph_queries
 from src.graph.repository import GraphRepository
-from src.models import Case, InvestigationRun, Report, Transaction, Wallet
+from src.models import Case, InvestigationRun, Report, Transaction, User, Wallet
 from src.reports import ReportFormat, ReportTemplate, report_generator
 
 logger = get_logger(__name__)
@@ -67,14 +68,6 @@ class ReportGenerateRequest(BaseModel):
     title: str | None = None
     template: ReportTemplate = ReportTemplate.TECHNICAL_FINDINGS
     format: ReportFormat = ReportFormat.JSON
-    # A real users.id, matching the FK on reports.generated_by and the
-    # `generated_by: UUID` query param on POST /reports in api/v1/reports.py.
-    # This used to be a free-form str defaulting to "analyst", which the
-    # handler then fed to UUID() unless it equalled the *other* sentinel,
-    # "system" -- so the endpoint raised ValueError ("badly formed hexadecimal
-    # UUID string") on its own default input, and the "system" branch stored an
-    # all-zeros UUID that no users row has, violating the foreign key.
-    generated_by: UUID
 
 
 class ReportGenerateResponse(BaseModel):
@@ -277,6 +270,7 @@ async def attribute_wallet(
 async def generate_report(
     request: ReportGenerateRequest,
     session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
 ):
     case = await session.get(Case, request.case_id)
     if not case:
@@ -295,7 +289,7 @@ async def generate_report(
         title=request.title or f"{case.title} - Investigation Report",
         template=request.template,
         format=request.format,
-        generated_by=str(request.generated_by),
+        generated_by=str(current_user.id),
         # Reuse this request's session so the generator reads the case in the
         # same transaction that the Report row below is written in.
         session=session,
@@ -311,7 +305,7 @@ async def generate_report(
         },
         risk_assessment={},
         graph_snapshot={},
-        generated_by=request.generated_by,
+        generated_by=current_user.id,
         format=request.format.value,
     )
     session.add(db_report)
@@ -487,6 +481,7 @@ async def sync_case_risk(
 @router.post(
     "/sync-all",
     summary="Synchronize and recalibrate risk scores for all wallets",
+    dependencies=[Depends(require_supervisor)],
     description="Batch assesses all wallets in the database and synchronizes PostgreSQL and Neo4j.",
 )
 async def sync_all_wallets(

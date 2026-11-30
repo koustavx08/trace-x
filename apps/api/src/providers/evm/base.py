@@ -6,6 +6,8 @@ import httpx
 import structlog
 from web3 import Web3
 
+from src.core.units import UNIT_BASE, VALUE_UNIT_KEY
+
 from ..base import (
     BlockchainProvider,
     BlockchainTransaction,
@@ -89,6 +91,7 @@ class EVMProvider(BlockchainProvider):
                 gas_price=str(tx.gasPrice) if tx.gasPrice else None,
                 status=receipt.status if receipt else 1,
                 method=tx.input[:10] if tx.input and tx.input != "0x" else None,
+                metadata={VALUE_UNIT_KEY: UNIT_BASE},
             )
         except Exception as e:
             logger.warning("get_transaction_failed", tx_hash=tx_hash, error=str(e))

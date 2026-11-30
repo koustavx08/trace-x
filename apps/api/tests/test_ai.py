@@ -18,13 +18,15 @@ place ("live-vs-template mode") that is expected to need a fixup once
 from uuid import uuid4
 
 import pytest
-from fixtures_db import api_client, db_session  # noqa: F401
+from fixtures_db import anon_client, api_client, db_session  # noqa: F401
 from httpx import ASGITransport, AsyncClient
 
 from src.ai.providers.deterministic_demo import DeterministicDemoProvider
 from src.ai.service import InvestigationAssistant, QueryType, investigation_assistant
+from src.auth import get_current_user
 from src.graph.models import ConfidenceLevel
 from src.main import app
+from src.models import User, UserRole
 
 # ---------------------------------------------------------------------------
 # Pure logic: query classification / entity extraction (no DB, no network)
@@ -153,9 +155,19 @@ class TestAnswerQueryNoDB:
 
 @pytest.fixture
 async def plain_client():
+    """A signed-in client for routes that never touch the database.
+
+    The user lookup is replaced because there is no database here; real token
+    handling is covered by test_auth.py and test_access_control.py.
+    """
+    analyst = User(id=uuid4(), email="analyst@example.com", role=UserRole.ANALYST, is_active=True)
+    app.dependency_overrides[get_current_user] = lambda: analyst
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        yield client
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            yield client
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 class TestAIEndpointsNoDB:

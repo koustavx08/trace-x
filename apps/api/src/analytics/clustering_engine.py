@@ -17,7 +17,7 @@ table, or a provider response.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -161,6 +161,9 @@ def cluster_by_gas_funding(
     window_seconds: int = 3600,
     min_children: int = 3,
     max_funding_usd: float = 50.0,
+    require_corroboration: bool = True,
+    collector_share: float = 0.5,
+    known_services: Collection[str] = (),
 ) -> UnionFind:
     """Gas-payer attribution: one parent seeding a burst of fresh burners.
 
@@ -174,6 +177,17 @@ def cluster_by_gas_funding(
     * burst window: an exchange hot wallet also pays many addresses, but spread
       across days rather than minutes;
     * min_children: two addresses is a coincidence, a dozen is a script.
+
+    Funding alone does not show common ownership: a faucet, a payment company or
+    an exchange sends small first payments to unrelated new customers in exactly
+    this shape. With `require_corroboration` (the default) the funded addresses
+    are merged only where their later behaviour links them: at least
+    `min_children` of one funder's burst must pay the same collection address,
+    and those children must be at least `collector_share` of everyone seen
+    paying it. A popular destination such as an exchange hot wallet fails the
+    second test. Addresses in `known_services` are never treated as a funder or
+    as a collection address. The price is that burners which have not yet moved
+    are not linked.
     """
     uf = UnionFind()
 
@@ -187,6 +201,7 @@ def cluster_by_gas_funding(
         if transfer.from_address not in first_outgoing:
             first_outgoing[transfer.from_address] = transfer.timestamp
 
+    services = {normalize_address(a) for a in known_services}
     fundings: dict[str, list[Transfer]] = defaultdict(list)
     for child, opening in first_incoming.items():
         if opening.from_address == child:
@@ -201,9 +216,19 @@ def cluster_by_gas_funding(
             continue
         fundings[opening.from_address].append(opening)
 
-    for parent, events in fundings.items():
+    senders_to: dict[str, set[str]] = defaultdict(set)
+    spends: dict[str, list[Transfer]] = defaultdict(list)
+    for transfer in ordered:
+        if transfer.from_address != transfer.to_address:
+            senders_to[transfer.to_address].add(transfer.from_address)
+            spends[transfer.from_address].append(transfer)
+
+    for parent, events in sorted(fundings.items()):
+        if parent in services:
+            continue
         events.sort(key=lambda t: (t.timestamp, t.tx_hash))
 
+        burst: list[Transfer] = []
         left = 0
         attributed = 0
         for right, event in enumerate(events):
@@ -212,13 +237,55 @@ def cluster_by_gas_funding(
             if right - left + 1 < min_children:
                 continue
             # Everything still inside the qualifying window belongs to the
-            # parent; `attributed` stops us re-walking children already merged
+            # burst; `attributed` stops us re-walking children already taken
             # by an earlier (overlapping) window.
-            for funded in events[max(left, attributed) : right + 1]:
-                uf.union(parent, funded.to_address)
+            burst.extend(events[max(left, attributed) : right + 1])
             attributed = right + 1
 
+        if require_corroboration:
+            linked = _corroborated_children(
+                parent,
+                burst,
+                spends,
+                senders_to,
+                services,
+                min_children=min_children,
+                collector_share=collector_share,
+            )
+        else:
+            linked = [funded.to_address for funded in burst]
+        for child in linked:
+            uf.union(parent, child)
+
     return uf
+
+
+def _corroborated_children(
+    parent: str,
+    burst: Sequence[Transfer],
+    spends: dict[str, list[Transfer]],
+    senders_to: dict[str, set[str]],
+    services: set[str],
+    *,
+    min_children: int,
+    collector_share: float,
+) -> list[str]:
+    """Funded addresses that later converge on a collection address of their own."""
+    payers: dict[str, set[str]] = defaultdict(set)
+    for funding in burst:
+        child = funding.to_address
+        for spend in spends.get(child, ()):
+            if spend.timestamp >= funding.timestamp:
+                payers[spend.to_address].add(child)
+
+    linked: set[str] = set()
+    for sink, children in payers.items():
+        # Paying the funder back is what a service's customers do too.
+        if sink == parent or sink in services or len(children) < min_children:
+            continue
+        if len(children) / len(senders_to[sink]) >= collector_share:
+            linked |= children
+    return sorted(linked)
 
 
 def build_clusters(
@@ -228,6 +295,8 @@ def build_clusters(
     gas_funding: bool = True,
     window_seconds: int = 3600,
     min_cluster_size: int = 2,
+    require_corroboration: bool = True,
+    known_services: Collection[str] = (),
 ) -> list[Cluster]:
     """Merge every enabled heuristic into one forest and report the entities.
 
@@ -242,7 +311,12 @@ def build_clusters(
     if cospend:
         forests[COSPEND] = cluster_by_cospend(transfers)
     if gas_funding:
-        forests[GAS_FUNDING] = cluster_by_gas_funding(transfers, window_seconds=window_seconds)
+        forests[GAS_FUNDING] = cluster_by_gas_funding(
+            transfers,
+            window_seconds=window_seconds,
+            require_corroboration=require_corroboration,
+            known_services=known_services,
+        )
 
     merged = UnionFind()
     for forest in forests.values():

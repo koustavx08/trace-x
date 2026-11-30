@@ -27,7 +27,8 @@ once WS1 lands.
 from uuid import uuid4
 
 import pytest
-from fixtures_db import api_client, db_session  # noqa: F401
+from fixtures_db import anon_client as api_client  # noqa: F401
+from fixtures_db import db_session  # noqa: F401
 
 from src.auth import (
     AuditAction,

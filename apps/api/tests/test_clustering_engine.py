@@ -116,7 +116,7 @@ def test_gas_funding_clusters_five_burner_children_under_the_funder() -> None:
         for i, child in enumerate(children)
     ]
 
-    uf = cluster_by_gas_funding(transfers)
+    uf = cluster_by_gas_funding(transfers, require_corroboration=False)
 
     assert all(uf.connected(funder, child) for child in children)
     assert uf.groups() == {uf.find(funder): sorted([funder, *children])}
@@ -142,7 +142,7 @@ def test_large_payment_to_established_wallet_does_not_cluster() -> None:
     # existed, and far above any plausible gas top-up.
     transfers.append(transfer("0xpay", funder, established, 25_000.0, T0 + timedelta(minutes=3)))
 
-    uf = cluster_by_gas_funding(transfers)
+    uf = cluster_by_gas_funding(transfers, require_corroboration=False)
 
     assert all(uf.connected(funder, burner) for burner in burners)
     assert not uf.connected(funder, established)
@@ -165,7 +165,7 @@ def test_transfers_outside_the_window_do_not_cluster() -> None:
         for i, child in enumerate(stragglers)
     ]
 
-    uf = cluster_by_gas_funding(transfers, window_seconds=3600)
+    uf = cluster_by_gas_funding(transfers, window_seconds=3600, require_corroboration=False)
 
     assert all(uf.connected(funder, child) for child in inside)
     assert all(child not in uf for child in stragglers)
@@ -181,7 +181,10 @@ def test_window_boundary_with_min_children_not_met() -> None:
     ]
 
     # Three fresh burners, but spread so no window ever holds min_children.
-    assert cluster_by_gas_funding(transfers, min_children=3).groups() == {}
+    assert (
+        cluster_by_gas_funding(transfers, min_children=3, require_corroboration=False).groups()
+        == {}
+    )
 
 
 def test_build_clusters_collapses_a_thousand_burner_syndicate() -> None:
@@ -224,13 +227,13 @@ def test_build_clusters_respects_min_cluster_size_and_value_ordering() -> None:
         transfer("0xmulti", cospenders[1], addr("sink"), 50.0, T0),
     ]
 
-    both = build_clusters(transfers, min_cluster_size=2)
+    both = build_clusters(transfers, min_cluster_size=2, require_corroboration=False)
     assert len(both) == 2
     # Ranked for triage: the pair moved $150, the burner ring only $12.
     assert [c.heuristics for c in both] == [(COSPEND,), (GAS_FUNDING,)]
     assert both[0].total_value_usd > both[1].total_value_usd
 
-    only_large = build_clusters(transfers, min_cluster_size=3)
+    only_large = build_clusters(transfers, min_cluster_size=3, require_corroboration=False)
     assert [c.member_count for c in only_large] == [5]
     assert all(c.member_count >= 3 for c in only_large)
 
@@ -251,12 +254,82 @@ def test_build_clusters_merges_both_heuristics_into_one_entity() -> None:
         transfer("0xmulti", outsider, addr("sink"), 300.0, T0 + timedelta(hours=1)),
     ]
 
-    clusters = build_clusters(transfers)
+    clusters = build_clusters(transfers, require_corroboration=False)
 
     assert len(clusters) == 1
     assert clusters[0].heuristics == (COSPEND, GAS_FUNDING)
     assert outsider in clusters[0].members
     assert clusters[0].member_count == 5
+
+
+def _funded(funder: str, children: list[str]) -> list[Transfer]:
+    return [
+        transfer(f"0xgas{i}", funder, child, 8.0, T0 + timedelta(minutes=i))
+        for i, child in enumerate(children)
+    ]
+
+
+def test_service_paying_unrelated_new_customers_is_not_clustered() -> None:
+    service = addr("5e")
+    customers = [addr(f"c{i}") for i in range(6)]
+    transfers = _funded(service, customers)
+    # Each customer goes on to spend somewhere of their own.
+    transfers += [
+        transfer(f"0xuse{i}", customer, addr(f"d{i}"), 5.0, T0 + timedelta(hours=2))
+        for i, customer in enumerate(customers)
+    ]
+
+    assert cluster_by_gas_funding(transfers).groups() == {}
+
+
+def test_funded_wallets_sweeping_to_their_own_collector_are_clustered() -> None:
+    funder, collector = addr("f1"), addr("5c")
+    burners = [addr(f"c{i}") for i in range(4)]
+    bystander = addr("c9")
+    transfers = _funded(funder, [*burners, bystander])
+    transfers += [
+        transfer(f"0xsweep{i}", burner, collector, 900.0, T0 + timedelta(hours=2))
+        for i, burner in enumerate(burners)
+    ]
+
+    uf = cluster_by_gas_funding(transfers)
+
+    assert uf.groups() == {uf.find(funder): sorted([funder, *burners])}
+    # The collector is a lead, not a proven member, and the idle wallet shows
+    # no behaviour that links it.
+    assert collector not in uf
+    assert bystander not in uf
+
+
+def test_popular_destination_does_not_corroborate_funding() -> None:
+    service, exchange = addr("5e"), addr("ec")
+    customers = [addr(f"c{i}") for i in range(4)]
+    transfers = _funded(service, customers)
+    transfers += [
+        transfer(f"0xdep{i}", customer, exchange, 40.0, T0 + timedelta(hours=2))
+        for i, customer in enumerate(customers)
+    ]
+    # Many other people pay the same address, so paying it links nobody.
+    transfers += [
+        transfer(f"0xpub{i}", addr(f"d{i:02d}"), exchange, 60.0, T0 + timedelta(hours=3))
+        for i in range(10)
+    ]
+
+    assert cluster_by_gas_funding(transfers).groups() == {}
+
+
+def test_known_services_are_never_funders_or_collectors() -> None:
+    funder, collector = addr("f1"), addr("5c")
+    burners = [addr(f"c{i}") for i in range(3)]
+    transfers = _funded(funder, burners)
+    transfers += [
+        transfer(f"0xsweep{i}", burner, collector, 900.0, T0 + timedelta(hours=2))
+        for i, burner in enumerate(burners)
+    ]
+
+    assert cluster_by_gas_funding(transfers).groups() != {}
+    assert cluster_by_gas_funding(transfers, known_services=[funder]).groups() == {}
+    assert cluster_by_gas_funding(transfers, known_services=[collector]).groups() == {}
 
 
 def test_classify_wallet_role_distinguishes_distributor_from_mule() -> None:

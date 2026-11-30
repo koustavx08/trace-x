@@ -11,6 +11,7 @@ engines can later be fed from Neo4j or straight from a provider response.
 """
 
 import io
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -26,9 +27,15 @@ from src.analytics.clustering_engine import build_clusters, classify_wallet_role
 from src.analytics.correlation_engine import correlate_fiat_to_chain, match_bridge_transfers
 from src.analytics.flow_engine import flow_weighted_path, max_flow_min_cut
 from src.analytics.motif_engine import detect_motifs
-from src.analytics.taint_engine import propagate_fifo, propagate_haircut, taint_summary
+from src.analytics.taint_engine import (
+    propagate_fifo,
+    propagate_haircut,
+    taint_range,
+    taint_summary,
+)
 from src.analytics.types import FiatPayment, Transfer
 from src.core import NotFoundError, get_session
+from src.intelligence import entity_intelligence
 from src.models import Case, Transaction, Wallet
 from src.reports.evidence_certificate import (
     EvidenceRecord,
@@ -141,6 +148,14 @@ class TaintRequest(BaseModel):
     sources: dict[str, float] | None = None
     top_n: int = Field(20, ge=1, le=200)
     min_taint_usd: float = Field(1.0, ge=0.0)
+    #: Theft transactions whose whole value is the victim's money.
+    source_transactions: list[str] | None = None
+    #: When each seeded wallet in `sources` received the stolen funds.
+    source_times: dict[str, datetime] | None = None
+    #: When funds the data cannot explain are assumed to have arrived.
+    unobserved: str = Field("late", pattern="^(late|opening)$")
+    opening_balances: dict[str, float] | None = None
+    include_range: bool = False
 
 
 class ClusterRequest(BaseModel):
@@ -148,21 +163,43 @@ class ClusterRequest(BaseModel):
     gas_funding: bool = True
     window_seconds: int = Field(3600, ge=60, le=86400)
     min_cluster_size: int = Field(2, ge=2, le=50)
+    require_corroboration: bool = True
 
 
 class MotifRequest(BaseModel):
+    #: Base window of the fan detector.
     window_seconds: int = Field(1800, ge=60, le=604800)
     min_mules: int = Field(3, ge=2, le=50)
     max_cycle_length: int = Field(6, ge=3, le=10)
+    adaptive: bool = True
+    max_window_seconds: int = Field(21600, ge=60, le=604800)
+    #: Longest delay between consecutive hops of a peel chain.
+    peel_window_seconds: int = Field(259200, ge=60, le=2592000)
+    #: Time within which a cycle has to close.
+    cycle_window_seconds: int = Field(86400, ge=60, le=604800)
 
 
 class FlowRequest(BaseModel):
     source: str
     target: str
     max_hops: int = Field(8, ge=1, le=15)
+    #: Amount to follow, normally the sum reported stolen.
+    amount_usd: float | None = Field(None, gt=0)
+    max_hop_gap_seconds: int | None = Field(None, ge=60)
+
+
+class BridgeReference(BaseModel):
+    """A bridge-issued identifier decoded for one transaction."""
+
+    protocol: str = Field(..., min_length=1, max_length=40)
+    reference: str = Field(..., min_length=1, max_length=200)
 
 
 class BridgeRequest(BaseModel):
+    #: Identifiers by transaction hash, from the bridge's event logs or explorer.
+    references: dict[str, BridgeReference] | None = None
+    #: Leave an identified deposit unmatched rather than pair it on time and value.
+    strict_identifiers: bool = True
     window_seconds: int = Field(3600, ge=60, le=86400)
     value_tolerance_pct: float = Field(2.0, ge=0.1, le=50.0)
     bridge_addresses: list[str] | None = None
@@ -206,7 +243,10 @@ async def run_taint_analysis(
 ) -> dict[str, Any]:
     await _require_case(session, case_id)
     transfers = await _load_transfers(session, case_id)
-    sources = request.sources or await _default_sources(session, case_id, transfers)
+    stolen = request.source_transactions or []
+    sources = request.sources or {}
+    if not sources and not stolen:
+        sources = await _default_sources(session, case_id, transfers)
 
     propagate = propagate_haircut if request.model == "haircut" else propagate_fifo
     results = propagate(
@@ -214,17 +254,45 @@ async def run_taint_analysis(
         sources,
         max_hops=request.max_hops,
         min_taint_usd=request.min_taint_usd,
+        tainted_transactions=stolen,
+        source_times=request.source_times,
+        unobserved=request.unobserved,
+        opening_balances=request.opening_balances,
     )
 
-    return {
+    response: dict[str, Any] = {
         "case_id": str(case_id),
         "model": request.model,
         "sources": sources,
+        "source_transactions": stolen,
+        "unobserved": request.unobserved,
         "transfer_count": len(transfers),
         "tainted_address_count": len(results),
         "total_tainted_usd": round(sum(r.tainted_value_usd for r in results.values()), 2),
         "results": taint_summary(results, top_n=request.top_n),
     }
+    if request.include_range:
+        ranges = taint_range(
+            transfers,
+            sources,
+            model=request.model,
+            max_hops=request.max_hops,
+            min_taint_usd=request.min_taint_usd,
+            tainted_transactions=stolen,
+            source_times=request.source_times,
+            opening_balances=request.opening_balances,
+        )
+        ranked = sorted(ranges.values(), key=lambda r: (-r.high_usd, r.address))
+        response["ranges"] = [
+            {
+                "address": r.address,
+                "low_usd": round(r.low_usd, 2),
+                "high_usd": round(r.high_usd, 2),
+                "unobserved_usd": round(r.unobserved_usd, 2),
+            }
+            for r in ranked[: request.top_n]
+        ]
+    return response
 
 
 @router.post(
@@ -249,6 +317,8 @@ async def run_clustering(
         gas_funding=request.gas_funding,
         window_seconds=request.window_seconds,
         min_cluster_size=request.min_cluster_size,
+        require_corroboration=request.require_corroboration,
+        known_services=await entity_intelligence.known_service_addresses(),
     )
 
     addresses = {t.from_address for t in transfers} | {t.to_address for t in transfers}
@@ -318,6 +388,10 @@ async def run_motif_mining(
         window_seconds=request.window_seconds,
         min_mules=request.min_mules,
         max_length=request.max_cycle_length,
+        adaptive=request.adaptive,
+        max_window_seconds=request.max_window_seconds,
+        peel_window_seconds=request.peel_window_seconds,
+        cycle_window_seconds=request.cycle_window_seconds,
     )
 
     counts: dict[str, int] = {}
@@ -361,7 +435,14 @@ async def run_flow_analysis(
     await _require_case(session, case_id)
     transfers = await _load_transfers(session, case_id)
 
-    path = flow_weighted_path(transfers, request.source, request.target, max_hops=request.max_hops)
+    path = flow_weighted_path(
+        transfers,
+        request.source,
+        request.target,
+        max_hops=request.max_hops,
+        amount_usd=request.amount_usd,
+        max_hop_gap_seconds=request.max_hop_gap_seconds,
+    )
     flow = max_flow_min_cut(transfers, request.source, request.target)
 
     return {
@@ -377,6 +458,8 @@ async def run_flow_analysis(
             "total_value_usd": round(path.total_value_usd, 2),
             "hops": path.hops,
             "weight": path.weight,
+            "traced_value_usd": round(path.traced_value_usd, 2),
+            "anchor_value_usd": round(path.anchor_value_usd, 2),
         },
         "max_flow_usd": round(flow.max_flow_usd, 2),
         "bottleneck_usd": round(flow.bottleneck_usd, 2),
@@ -407,6 +490,18 @@ async def run_bridge_matching(
 ) -> dict[str, Any]:
     await _require_case(session, case_id)
     transfers = await _load_transfers(session, case_id)
+    if request.references:
+        references = {h.lower(): r for h, r in request.references.items()}
+        transfers = [
+            replace(
+                t,
+                bridge_protocol=references[t.tx_hash.lower()].protocol,
+                bridge_reference=references[t.tx_hash.lower()].reference,
+            )
+            if t.tx_hash.lower() in references
+            else t
+            for t in transfers
+        ]
 
     matches = match_bridge_transfers(
         transfers,
@@ -414,6 +509,7 @@ async def run_bridge_matching(
         window_seconds=request.window_seconds,
         value_tolerance_pct=request.value_tolerance_pct,
         bridge_addresses=request.bridge_addresses,
+        strict_identifiers=request.strict_identifiers,
     )
 
     return {
@@ -434,6 +530,9 @@ async def run_bridge_matching(
                 "elapsed_seconds": m.elapsed_seconds,
                 "confidence": round(m.confidence, 4),
                 "bridge_address": m.bridge_address,
+                "method": m.method,
+                "bridge_protocol": m.bridge_protocol,
+                "bridge_reference": m.bridge_reference,
             }
             for m in matches
         ],
@@ -635,7 +734,9 @@ async def get_forensic_summary(
     await _require_case(session, case_id)
     transfers = await _load_transfers(session, case_id)
 
-    clusters = build_clusters(transfers)
+    clusters = build_clusters(
+        transfers, known_services=await entity_intelligence.known_service_addresses()
+    )
     motifs = detect_motifs(transfers)
     sources = await _default_sources(session, case_id, transfers)
     taint = propagate_haircut(transfers, sources) if sources else {}

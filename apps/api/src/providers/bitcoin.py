@@ -79,6 +79,7 @@ from tenacity import (
 )
 
 from src.core.exceptions import ExternalServiceError
+from src.core.units import UNIT_DECIMAL, VALUE_UNIT_KEY
 
 from .base import (
     BlockchainProvider,
@@ -384,6 +385,7 @@ class BitcoinProvider(BlockchainProvider):
                         status=1 if status.get("confirmed", True) else 0,
                         metadata={
                             "chain": "bitcoin",
+                            VALUE_UNIT_KEY: UNIT_DECIMAL,
                             "value_sats": leg_sats,
                             "leg_index": leg_index,
                             "leg_count_hint": len(senders) * len(receivers),

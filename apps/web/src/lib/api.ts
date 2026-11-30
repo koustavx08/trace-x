@@ -205,7 +205,11 @@ export interface TraceResponse {
     from: string;
     to: string;
     value: string;
-    value_eth: number;
+    /** Whole units of the transferred asset. */
+    amount: number;
+    asset?: string | null;
+    /** Null for token transfers. */
+    value_eth: number | null;
     tx_hash: string;
     block: number;
     timestamp: string;
@@ -252,7 +256,10 @@ export interface GraphNode {
   entity_name?: string;
   entity_confidence?: string;
   tx_hash?: string;
+  /** As reported by the data source; the unit depends on the asset. */
   value?: string;
+  /** Whole units of the asset, converted by the API. Absent when unknown. */
+  amount?: number | null;
   value_usd?: number;
   token_symbol?: string;
 }
@@ -277,6 +284,10 @@ export interface GraphEdge {
   type?: string;
   value?: string;
   tx_hash?: string;
+  /** Copied from the transaction node at either end of the edge. */
+  amount?: number | null;
+  value_usd?: number;
+  token_symbol?: string;
   /**
    * Not sent by the backend. Synthesized here from the relationship `type`
    * so CustomEdge can render inferred/attribution links (e.g. BELONGS_TO)
@@ -363,7 +374,7 @@ export const reportsApi = {
   list: (params?: { case_id?: string; page?: number; page_size?: number }) =>
     api.get<PaginatedResponse<Report>>("/reports", params),
   get: (id: string) => api.get<Report>(`/reports/${id}`),
-  create: (data: Partial<Report> & { case_id: string; generated_by: string }) =>
+  create: (data: Partial<Report> & { case_id: string }) =>
     api.post<Report>("/reports", data),
   draftStatutoryNotice: (data: DraftStatutoryNoticeRequest) =>
     api.post<Report>("/reports/draft-statutory-notice", data),
@@ -394,16 +405,24 @@ export const graphApi = {
     api.post<{ status: string; wallet_id: string; task_id: string }>("/graph/wallets/sync", { wallet_id: walletId }),
   getSubgraph: async (data: SubgraphRequest): Promise<SubgraphResponse> => {
     const raw = await api.post<RawSubgraphResponse>("/graph/subgraph", data);
+    // The amount lives on the transaction node, not on the relationship.
+    const transactions = new Map(
+      raw.nodes.filter((n) => n.type === "transaction").map((n) => [n.id, n])
+    );
     return {
       nodes: raw.nodes,
       edges: raw.edges.map((e) => {
         const props = e.properties ?? {};
+        const tx = transactions.get(e.from) ?? transactions.get(e.to);
         return {
           from: e.from,
           to: e.to,
           type: e.type,
           value: e.value ?? (props.value as string | undefined),
-          tx_hash: e.tx_hash ?? (props.tx_hash as string | undefined),
+          tx_hash: e.tx_hash ?? (props.tx_hash as string | undefined) ?? tx?.tx_hash,
+          amount: tx?.amount,
+          value_usd: tx?.value_usd,
+          token_symbol: tx?.token_symbol,
           // SENT/RECEIVED are real on-chain fund movements; anything else
           // (e.g. BELONGS_TO, an entity attribution link) is inferred, so
           // render it dashed to visually distinguish it in the graph.
@@ -517,7 +536,6 @@ export const riskApi = {
     title?: string;
     template?: string;
     format?: string;
-    generated_by: string;
   }) =>
     api.post<{ report_id: string; title: string; format: string; file_size: number; generated_at: string }>("/risk/reports/generate", data),
   downloadReport: (reportId: string) =>
@@ -644,6 +662,7 @@ export interface TaintResult {
   received_value_usd: number;
   hops: number;
   model: string;
+  unobserved_usd: number;
 }
 
 export interface ForensicMotifSummary {
@@ -678,6 +697,21 @@ export interface TaintRequest {
   sources?: Record<string, number> | null;
   top_n: number;
   min_taint_usd: number;
+  /** Theft transactions whose whole value is the victim's money. */
+  source_transactions?: string[];
+  /** ISO-8601 time each seeded wallet received the stolen funds. */
+  source_times?: Record<string, string>;
+  /** When funds the data cannot explain are assumed to have arrived. */
+  unobserved?: "late" | "opening";
+  opening_balances?: Record<string, number>;
+  include_range?: boolean;
+}
+
+export interface TaintRange {
+  address: string;
+  low_usd: number;
+  high_usd: number;
+  unobserved_usd: number;
 }
 
 export interface TaintResponse {
@@ -688,6 +722,9 @@ export interface TaintResponse {
   tainted_address_count: number;
   total_tainted_usd: number;
   results: TaintResult[];
+  source_transactions: string[];
+  unobserved: "late" | "opening";
+  ranges?: TaintRange[];
 }
 
 export interface ClusterRequest {
@@ -695,6 +732,7 @@ export interface ClusterRequest {
   gas_funding: boolean;
   window_seconds: number;
   min_cluster_size: number;
+  require_corroboration?: boolean;
 }
 
 export interface EntityCluster {
@@ -719,6 +757,10 @@ export interface MotifRequest {
   window_seconds: number;
   min_mules: number;
   max_cycle_length: number;
+  adaptive?: boolean;
+  max_window_seconds?: number;
+  peel_window_seconds?: number;
+  cycle_window_seconds?: number;
 }
 
 export interface MotifMatch {
@@ -743,6 +785,9 @@ export interface FlowRequest {
   source: string;
   target: string;
   max_hops: number;
+  /** Amount to follow, normally the sum reported stolen. */
+  amount_usd?: number;
+  max_hop_gap_seconds?: number;
 }
 
 export interface FlowPath {
@@ -754,6 +799,8 @@ export interface FlowPath {
 export interface WeightedFlowPath extends FlowPath {
   edges: Record<string, unknown>[];
   weight: number;
+  traced_value_usd: number;
+  anchor_value_usd: number;
 }
 
 export interface FlowResponse {
@@ -773,6 +820,10 @@ export interface BridgeMatchRequest {
   window_seconds: number;
   value_tolerance_pct: number;
   bridge_addresses?: string[] | null;
+  /** Bridge-issued identifiers keyed by transaction hash. */
+  references?: Record<string, { protocol: string; reference: string }>;
+  /** Defaults to true: an identified deposit is never paired by guesswork. */
+  strict_identifiers?: boolean;
 }
 
 export interface BridgeMatch {
@@ -787,6 +838,9 @@ export interface BridgeMatch {
   elapsed_seconds: number;
   confidence: number;
   bridge_address: string | null;
+  method: "identifier" | "same_address_time_value" | "time_value";
+  bridge_protocol: string | null;
+  bridge_reference: string | null;
 }
 
 export interface BridgeMatchResponse {

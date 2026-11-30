@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import require_supervisor
 from src.core import NotFoundError, get_session
 from src.graph.client import Neo4jClient
 from src.graph.models import ConfidenceLevel, EntityType
@@ -274,6 +275,7 @@ async def enrich_wallet(
 @router.post(
     "/entities/sync",
     summary="Sync entities",
+    dependencies=[Depends(require_supervisor)],
     description="Sync entity intelligence data to the graph.",
 )
 async def sync_entities():

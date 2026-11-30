@@ -6,7 +6,8 @@ database, Neo4j or provider -- they run anywhere pytest does.
 
 import json
 import math
-from datetime import UTC, datetime
+import random
+from datetime import UTC, datetime, timedelta
 
 import networkx as nx
 import pytest
@@ -218,3 +219,88 @@ def test_path_edges_are_json_serialisable():
     assert encoded[0]["from_address"] == "0xa"
     assert encoded[0]["first_seen"].startswith("2024-03-01T12:00:00")
     assert encoded[0]["tx_hashes"] == [transfers[0].tx_hash]
+
+
+def test_unrelated_large_transfers_do_not_pull_the_path():
+    """A $5m corridor between the same wallets is not where $3,000 went."""
+    transfers = [
+        _transfer("0xS", "0xW", 5_000_000.0, minute=1),
+        _transfer("0xW", "0xT", 5_000_000.0, minute=2),
+        _transfer("0xS", "0xA", 3_000.0, minute=3),
+        _transfer("0xA", "0xB", 2_950.0, minute=4),
+        _transfer("0xB", "0xT", 2_900.0, minute=5),
+    ]
+
+    result = flow_weighted_path(transfers, "0xS", "0xT", amount_usd=3_000.0)
+
+    assert result is not None
+    assert result.nodes == ("0xs", "0xa", "0xb", "0xt")
+    assert result.traced_value_usd == pytest.approx(2_900.0)
+    assert result.anchor_value_usd == pytest.approx(3_000.0)
+
+
+def test_path_must_run_forward_in_time():
+    transfers = [
+        _transfer("0xA", "0xB", 1_000.0, minute=9),
+        _transfer("0xB", "0xC", 1_000.0, minute=1),
+    ]
+
+    assert flow_weighted_path(transfers, "0xA", "0xC") is None
+
+
+def test_hop_gap_limit_excludes_a_stale_continuation():
+    transfers = [
+        _transfer("0xA", "0xB", 1_000.0, minute=1),
+        _transfer("0xB", "0xC", 1_000.0, minute=40),
+    ]
+
+    assert flow_weighted_path(transfers, "0xA", "0xC", max_hop_gap_seconds=600) is None
+    assert flow_weighted_path(transfers, "0xA", "0xC", max_hop_gap_seconds=3_600) is not None
+
+
+def test_hop_limit_prefers_an_admissible_route_over_none():
+    """A closer but too-long route does not hide a shorter admissible one."""
+    transfers = [
+        _transfer("0xS", "0xA", 1_000.0, minute=1),
+        _transfer("0xA", "0xB", 1_000.0, minute=2),
+        _transfer("0xB", "0xT", 1_000.0, minute=3),
+        _transfer("0xS", "0xT", 400.0, minute=4),
+    ]
+
+    short = flow_weighted_path(transfers, "0xS", "0xT", amount_usd=1_000.0, max_hops=2)
+
+    assert short is not None
+    assert short.nodes == ("0xs", "0xt")
+
+
+def test_max_flow_survives_many_fractional_capacities():
+    """Summed float capacities once drove NetworkX's preflow-push into a crash."""
+    rng = random.Random(1_000)
+    transfers = []
+    for i in range(1_000):
+        sender, recipient = rng.sample(range(500), 2)
+        transfers.append(
+            Transfer(
+                tx_hash=f"bg{i}",
+                from_address=f"bg_w{sender}",
+                to_address=f"bg_w{recipient}",
+                value_usd=rng.lognormvariate(6, 1.5),
+                timestamp=_START + timedelta(seconds=rng.uniform(0, 86_400)),
+            )
+        )
+
+    result = max_flow_min_cut(transfers, transfers[0].from_address, transfers[-1].to_address)
+
+    assert result.max_flow_usd >= 0.0
+
+
+def test_max_flow_keeps_cents():
+    transfers = [
+        _transfer("0xA", "0xB", 0.1, minute=1),
+        _transfer("0xA", "0xB", 0.2, minute=2),
+        _transfer("0xB", "0xC", 5.0, minute=3),
+    ]
+
+    result = max_flow_min_cut(transfers, "0xA", "0xC")
+
+    assert result.max_flow_usd == 0.3

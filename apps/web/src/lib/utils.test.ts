@@ -9,6 +9,8 @@ import {
   getRiskBg,
   getConfidenceColor,
   debounce,
+  aggregateRiskScore,
+  formatAssetAmount,
 } from "./utils";
 
 describe("cn", () => {
@@ -200,5 +202,35 @@ describe("debounce", () => {
     jest.advanceTimersByTime(100);
 
     expect(fn).toHaveBeenCalledWith("second");
+  });
+});
+
+describe("formatAssetAmount", () => {
+  it("shows whole units with the symbol", () => {
+    expect(formatAssetAmount(1500, "USDT")).toBe("1,500 USDT");
+    expect(formatAssetAmount(0.25)).toBe("0.25");
+  });
+
+  it("shows a dash when the amount is unknown", () => {
+    expect(formatAssetAmount(undefined, "ETH")).toBe("-");
+    expect(formatAssetAmount(null)).toBe("-");
+  });
+});
+
+describe("aggregateRiskScore", () => {
+  const mixer = { score: 95, weight: 0.25 };
+  const contract = { score: 20, weight: 0.05 };
+
+  it("returns a single factor at face value", () => {
+    expect(aggregateRiskScore([mixer])).toBeCloseTo(95);
+  });
+
+  it("never falls when weaker evidence is added", () => {
+    expect(aggregateRiskScore([mixer, contract])).toBeGreaterThan(95);
+  });
+
+  it("is zero without factors and capped at 100", () => {
+    expect(aggregateRiskScore([])).toBe(0);
+    expect(aggregateRiskScore([{ score: 100, weight: 1 }, mixer])).toBe(100);
   });
 });

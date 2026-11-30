@@ -14,6 +14,7 @@ from src.analytics.taint_engine import (
     TaintResult,
     propagate_fifo,
     propagate_haircut,
+    taint_range,
     taint_summary,
 )
 from src.analytics.types import Transfer
@@ -245,3 +246,92 @@ def test_min_taint_usd_drops_dust_results() -> None:
     assert kept[C].tainted_value_usd == pytest.approx(2.0)
     assert C not in dropped
     assert B in dropped
+
+
+@pytest.mark.parametrize("propagate", [propagate_haircut, propagate_fifo])
+def test_same_block_receipt_is_applied_before_the_spend_it_funds(propagate) -> None:
+    """Hash order inside one timestamp must not drop the taint."""
+    transfers = [
+        _transfer(B, C, 10_000, minute=1, tx_hash="0x0001"),
+        _transfer(A, B, 10_000, minute=1, tx_hash="0x0002"),
+    ]
+
+    results = propagate(transfers, {A: 10_000})
+
+    assert results[C].tainted_value_usd == pytest.approx(10_000)
+
+
+@pytest.mark.parametrize("propagate", [propagate_haircut, propagate_fifo])
+def test_naming_the_theft_transaction_counts_the_money_once(propagate) -> None:
+    victim = CLEAN
+    transfers = [
+        _transfer(victim, A, 50_000, minute=1, tx_hash="0xtheft"),
+        _transfer(A, B, 50_000, minute=2),
+    ]
+
+    results = propagate(transfers, {}, tainted_transactions=["0xtheft"])
+
+    assert results[A].tainted_value_usd == pytest.approx(50_000)
+    assert results[A].taint_ratio == pytest.approx(1.0)
+    assert results[A].hops == 0
+    assert results[B].tainted_value_usd == pytest.approx(50_000)
+    assert results[B].hops == 1
+    assert victim not in results
+
+
+@pytest.mark.parametrize("propagate", [propagate_haircut, propagate_fifo])
+def test_seed_time_keeps_earlier_spends_clean(propagate) -> None:
+    transfers = [
+        _transfer(A, B, 1_000, minute=1),
+        _transfer(A, C, 1_000, minute=10),
+    ]
+
+    results = propagate(transfers, {A: 1_000}, source_times={A: T0 + timedelta(minutes=5)})
+
+    assert B not in results
+    assert results[C].tainted_value_usd == pytest.approx(1_000)
+
+
+def test_unobserved_funds_are_read_both_ways() -> None:
+    """B spends 150 but was only seen to receive 100 of stolen money."""
+    transfers = [
+        _transfer(A, B, 100, minute=1),
+        _transfer(B, C, 100, minute=2),
+        _transfer(B, D, 50, minute=3),
+    ]
+    sources = {A: 100}
+
+    late = propagate_haircut(transfers, sources)
+    opening = propagate_haircut(transfers, sources, unobserved="opening")
+
+    assert late[B].unobserved_usd == pytest.approx(50)
+    assert late[C].tainted_value_usd == pytest.approx(100)
+    assert D not in late
+    # With 50 already held, B is two thirds tainted when it first spends.
+    assert opening[C].tainted_value_usd == pytest.approx(100 * 100 / 150)
+    assert opening[D].tainted_value_usd == pytest.approx(50 * 100 / 150)
+
+    fifo = propagate_fifo(transfers, sources, unobserved="opening")
+    # Money held before the window is the oldest, so it leaves first.
+    assert fifo[C].tainted_value_usd == pytest.approx(50)
+    assert fifo[D].tainted_value_usd == pytest.approx(50)
+
+    spread = taint_range(transfers, sources)
+    assert spread[C].low_usd == pytest.approx(100 * 100 / 150)
+    assert spread[C].high_usd == pytest.approx(100)
+    assert spread[D].low_usd == 0.0
+
+
+def test_supplied_opening_balance_dilutes_the_taint() -> None:
+    transfers = [_transfer(A, B, 100, minute=1), _transfer(B, C, 100, minute=2)]
+
+    results = propagate_haircut(
+        transfers, {A: 100}, unobserved="opening", opening_balances={B: 300}
+    )
+
+    assert results[C].tainted_value_usd == pytest.approx(25)
+
+
+def test_unknown_reading_of_unobserved_funds_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        propagate_haircut([_transfer(A, B, 1, minute=1)], {A: 1}, unobserved="guess")

@@ -10,7 +10,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import { formatAddress, formatCurrency } from "@/lib/utils";
+import { formatAddress, formatCurrency, formatAssetAmount } from "@/lib/utils";
 import {
   graphApi,
   walletsApi,
@@ -252,8 +252,8 @@ function TransactionNode({ data }: NodeProps<GraphNode>) {
         <span className="text-xs font-bold text-amber-800 dark:text-amber-300">
           {data.value_usd
             ? formatCurrency(data.value_usd)
-            : data.value
-            ? `${(parseFloat(data.value) / 1e18).toFixed(2)} ETH`
+            : data.amount != null
+            ? formatAssetAmount(data.amount, data.token_symbol)
             : "TX"}
         </span>
       </div>
@@ -545,8 +545,10 @@ function GraphView() {
       animated: !e.dashed,
       style: { strokeWidth: 2.5 },
       markerEnd: { type: MarkerType.ArrowClosed },
-      label: e.value
-        ? formatCurrency((parseFloat(e.value) / 1e18) * 2500)
+      label: e.value_usd
+        ? formatCurrency(e.value_usd)
+        : e.amount != null
+        ? formatAssetAmount(e.amount, e.token_symbol)
         : undefined,
       labelBgStyle: { fill: "rgba(255,255,255,0.9)", fillOpacity: 0.9 },
       data: e,
@@ -1192,7 +1194,7 @@ function GraphView() {
                       <th className="text-left p-3 font-semibold">From Node</th>
                       <th className="text-left p-3 font-semibold">Relationship</th>
                       <th className="text-left p-3 font-semibold">To Node</th>
-                      <th className="text-left p-3 font-semibold">Value (ETH)</th>
+                      <th className="text-left p-3 font-semibold">Amount</th>
                       <th className="text-left p-3 font-semibold">Tx Hash</th>
                     </tr>
                   </thead>
@@ -1221,9 +1223,7 @@ function GraphView() {
                           {formatAddress(e.to.split(":").pop() || "")}
                         </td>
                         <td className="p-3 font-mono text-xs font-semibold">
-                          {e.value
-                            ? (parseFloat(e.value) / 1e18).toFixed(4)
-                            : "-"}
+                          {formatAssetAmount(e.amount, e.token_symbol)}
                         </td>
                         <td className="p-3 font-mono text-xs text-muted-foreground">
                           {formatAddress(e.tx_hash || "")}

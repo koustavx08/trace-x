@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.auth import require_supervisor
 from src.core import NotFoundError, get_session
 from src.models import Case, CaseStatus, CrimeType
 from src.schemas import (
@@ -146,6 +147,7 @@ async def update_case(
     "/{case_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete case",
+    dependencies=[Depends(require_supervisor)],
     description="Delete a case by ID.",
 )
 async def delete_case(case_id: UUID, session: AsyncSession = Depends(get_session)) -> None:

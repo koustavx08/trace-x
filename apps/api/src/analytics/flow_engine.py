@@ -3,10 +3,12 @@
 Implements spec §2.2. The graph layer's Dijkstra runs with a uniform edge
 weight of 1.0, so it optimises for the fewest wallet hops -- which is exactly
 the wrong answer in a laundering case: a one-hop $10 decoy transfer outranks
-the two-hop $1,000,000 pipeline the money actually took. Weighting each edge by
-the inverse log of the USD moved makes a high-value hop *cheap* to traverse, so
-the shortest path becomes the main money corridor rather than the shortest
-wire.
+the two-hop $1,000,000 pipeline the money actually took. Simply making large
+edges cheap trades that fault for another: any large transfer, related or not,
+then pulls the route towards itself. The path search therefore walks individual
+transfers forward in time and charges each hop for how badly its amount matches
+the amount being traced, so an unrelated payment is expensive whether it is too
+small or too large.
 
 Max-flow answers the second question an investigator asks: not "which route did
 it take" but "how much could possibly have reached this exchange deposit, and
@@ -23,11 +25,12 @@ from __future__ import annotations
 
 import heapq
 import math
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, cast
+from datetime import datetime, timedelta
+from typing import Any
 
 import networkx as nx
 import structlog
@@ -134,6 +137,13 @@ def build_flow_graph(transfers: Sequence[Transfer]) -> nx.DiGraph:
     return graph
 
 
+#: Cost added per hop, so that between equally good matches the shorter wins.
+_HOP_PENALTY = 0.05
+
+#: Non-dominated ways of arriving over one transfer that the search keeps open.
+_MAX_LABELS = 8
+
+
 @dataclass(frozen=True, slots=True)
 class PathResult:
     """One route through the flow network, ready to serialise into a report."""
@@ -146,9 +156,14 @@ class PathResult:
     #: three hops must be counted once, not three times.
     total_value_usd: float
     hops: int
-    #: Total inverse-log distance, i.e. what Dijkstra minimised. Lower means a
-    #: higher-value corridor, not a shorter one.
+    #: The distance the search minimised. For a discovered path it is the total
+    #: amount mismatch plus the hop penalty (lower is a closer match); for a
+    #: max-flow route it is the summed inverse-log edge weight.
     weight: float
+    #: The amount that can have travelled the whole route.
+    traced_value_usd: float = 0.0
+    #: The amount each hop was compared against at the start of the route.
+    anchor_value_usd: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,55 +186,203 @@ def flow_weighted_path(
     target: str,
     *,
     max_hops: int = 8,
+    amount_usd: float | None = None,
+    max_hop_gap_seconds: float | None = None,
 ) -> PathResult | None:
-    """Cheapest route from `source` to `target` under the inverse-log weight.
+    """The time-ordered route from `source` to `target` that best matches an amount.
 
-    Returns None rather than raising when either wallet is absent from the
-    transfer set, when nothing connects them, or when the only connection is
-    longer than `max_hops`. All three are ordinary answers in an investigation
-    ("these two wallets are not linked in the data we hold"), not faults, and
-    the API layer renders them the same way.
+    Only transfers that could have carried the money are joined: each hop must be
+    no earlier than the one before it (and, with `max_hop_gap_seconds`, no later
+    than that after it). Each hop costs `-ln(min(c, x) / max(c, x))`, where `x`
+    is the transfer's value and `c` the amount still being traced, plus a small
+    penalty per hop; after the hop `c` becomes `min(c, x)`.
 
-    The hop cap is applied after the search, not during it: a cheaper route
-    that happens to be long is still the route the money took, and truncating
-    the search would silently return a worse one instead of saying "no path
-    within the horizon you asked for".
+    `amount_usd` is the amount to follow, normally the sum reported stolen.
+    Without it the search anchors on the largest amount that any admissible route
+    can carry end to end.
+
+    Returns None rather than raising when either wallet is absent, or when no
+    time-ordered route of at most `max_hops` joins them. Both are ordinary
+    answers in an investigation ("these two wallets are not linked in the data we
+    hold"), not faults, and the API layer renders them the same way.
     """
     start = normalize_address(source)
     end = normalize_address(target)
-    graph = build_flow_graph(transfers)
-
     # A wallet is its own trivial path; reporting that as a laundering corridor
     # would be noise, so it is treated as "no route" like any other non-answer.
-    if start == end or start not in graph or end not in graph:
+    if start == end or max_hops < 1:
         return None
 
-    try:
-        found = nx.single_source_dijkstra(graph, start, end, weight="weight")
-    except (nx.NetworkXNoPath, nx.NodeNotFound):
+    outgoing = _outgoing_by_time(transfers)
+    if start not in outgoing:
         return None
 
-    # Called with an explicit target, networkx returns one (distance, path)
-    # pair; the stubs widen the return to the all-targets dict form it takes
-    # when `target` is omitted, which is not the shape reachable from here.
-    weight, nodes = cast(tuple[float, list[str]], found)
+    anchor = amount_usd
+    if anchor is None or not math.isfinite(anchor) or anchor <= 0.0:
+        anchor = _widest_temporal_amount(outgoing, start, end, max_hops, max_hop_gap_seconds)
+        if anchor is None:
+            return None
 
-    hops = len(nodes) - 1
-    if hops > max_hops:
-        logger.debug("flow_path_exceeds_hop_limit", hops=hops, max_hops=max_hops)
+    found = _closest_match_route(outgoing, start, end, anchor, max_hops, max_hop_gap_seconds)
+    if found is None:
         return None
+    cost, carried, route, hop_costs = found
 
     edges = tuple(
-        _edge_descriptor(nodes[index], nodes[index + 1], graph[nodes[index]][nodes[index + 1]])
-        for index in range(hops)
+        _edge_descriptor(
+            leg.from_address,
+            leg.to_address,
+            {
+                "value_usd": leg.value_usd,
+                "capacity_usd": leg.value_usd,
+                "weight": hop_cost,
+                "tx_count": 1,
+                "tx_hashes": (leg.tx_hash,),
+                "first_seen": leg.timestamp,
+                "last_seen": leg.timestamp,
+            },
+        )
+        for leg, hop_cost in zip(route, hop_costs, strict=True)
     )
     return PathResult(
-        nodes=tuple(nodes),
+        nodes=(start, *(leg.to_address for leg in route)),
         edges=edges,
-        total_value_usd=float(sum(edge["value_usd"] for edge in edges)),
-        hops=hops,
-        weight=float(weight),
+        total_value_usd=float(sum(leg.value_usd for leg in route)),
+        hops=len(route),
+        weight=float(cost),
+        traced_value_usd=float(carried),
+        anchor_value_usd=float(anchor),
     )
+
+
+def _outgoing_by_time(transfers: Sequence[Transfer]) -> dict[str, list[Transfer]]:
+    """Each wallet's usable outgoing transfers, oldest first."""
+    outgoing: dict[str, list[Transfer]] = defaultdict(list)
+    for leg in sorted(transfers, key=lambda t: (t.timestamp, t.tx_hash, t.to_address)):
+        if leg.from_address == leg.to_address:
+            continue
+        if not math.isfinite(leg.value_usd) or leg.value_usd <= 0.0:
+            continue
+        outgoing[leg.from_address].append(leg)
+    return outgoing
+
+
+def _next_legs(
+    outgoing: dict[str, list[Transfer]],
+    arrived: Transfer,
+    max_gap: float | None,
+) -> list[Transfer]:
+    legs = outgoing.get(arrived.to_address, [])
+    first = bisect_left(legs, arrived.timestamp, key=lambda t: t.timestamp)
+    if max_gap is None:
+        return legs[first:]
+    deadline = arrived.timestamp + timedelta(seconds=max_gap)
+    return legs[first : bisect_right(legs, deadline, key=lambda t: t.timestamp)]
+
+
+def _widest_temporal_amount(
+    outgoing: dict[str, list[Transfer]],
+    start: str,
+    end: str,
+    max_hops: int,
+    max_gap: float | None,
+) -> float | None:
+    """Largest amount any time-ordered route within the hop limit can carry."""
+    heap: list[tuple[float, int, int, Transfer, frozenset[str]]] = []
+    order = 0
+    for leg in outgoing.get(start, []):
+        heap.append((-leg.value_usd, 1, order, leg, frozenset((start, leg.to_address))))
+        order += 1
+    heapq.heapify(heap)
+    fewest: dict[Transfer, int] = {}
+
+    while heap:
+        negative, hops, _, leg, visited = heapq.heappop(heap)
+        if leg.to_address == end:
+            return -negative
+        if hops >= max_hops or fewest.get(leg, max_hops + 1) <= hops:
+            continue
+        fewest[leg] = hops
+        for following in _next_legs(outgoing, leg, max_gap):
+            if following.to_address in visited:
+                continue
+            order += 1
+            heapq.heappush(
+                heap,
+                (
+                    max(negative, -following.value_usd),
+                    hops + 1,
+                    order,
+                    following,
+                    visited | {following.to_address},
+                ),
+            )
+    return None
+
+
+def _mismatch(carried: float, value: float) -> float:
+    return -math.log(min(carried, value) / max(carried, value))
+
+
+def _closest_match_route(
+    outgoing: dict[str, list[Transfer]],
+    start: str,
+    end: str,
+    anchor: float,
+    max_hops: int,
+    max_gap: float | None,
+) -> tuple[float, float, tuple[Transfer, ...], tuple[float, ...]] | None:
+    """Label-setting search for the cheapest route; see `flow_weighted_path`."""
+    heap: list[
+        tuple[float, int, int, float, tuple[Transfer, ...], tuple[float, ...], frozenset[str]]
+    ] = []
+    order = 0
+
+    def push(
+        cost: float,
+        carried: float,
+        leg: Transfer,
+        route: tuple[Transfer, ...],
+        costs: tuple[float, ...],
+        visited: frozenset[str],
+    ) -> None:
+        nonlocal order
+        hop_cost = _mismatch(carried, leg.value_usd) + _HOP_PENALTY
+        order += 1
+        heapq.heappush(
+            heap,
+            (
+                cost + hop_cost,
+                len(route) + 1,
+                order,
+                min(carried, leg.value_usd),
+                (*route, leg),
+                (*costs, hop_cost),
+                visited | {leg.to_address},
+            ),
+        )
+
+    for leg in outgoing.get(start, []):
+        push(0.0, anchor, leg, (), (), frozenset((start,)))
+
+    # Labels leave the heap cheapest first, so one that carries no more and has
+    # used no fewer hops than an earlier arrival over the same transfer is moot.
+    expanded: dict[Transfer, list[tuple[int, float]]] = defaultdict(list)
+    while heap:
+        cost, hops, _, carried, route, costs, visited = heapq.heappop(heap)
+        leg = route[-1]
+        if leg.to_address == end:
+            return cost, carried, route, costs
+        if hops >= max_hops:
+            continue
+        labels = expanded[leg]
+        if len(labels) >= _MAX_LABELS or any(h <= hops and c >= carried for h, c in labels):
+            continue
+        labels.append((hops, carried))
+        for following in _next_legs(outgoing, leg, max_gap):
+            if following.to_address not in visited:
+                push(cost, carried, following, route, costs, visited)
+    return None
 
 
 def max_flow_min_cut(transfers: Sequence[Transfer], source: str, target: str) -> FlowResult:
@@ -249,15 +412,25 @@ def max_flow_min_cut(transfers: Sequence[Transfer], source: str, target: str) ->
     if start == end or start not in graph or end not in graph:
         return empty
 
+    # Solved in whole cents. With floating-point capacities the preflow-push
+    # solver can leave rounding residue that makes it raise on large graphs.
+    for _, _, data in graph.edges(data=True):
+        data["capacity_cents"] = round(data["capacity_usd"] * 100)
+
     try:
-        flow_value, flow_dict = nx.maximum_flow(graph, start, end, capacity="capacity_usd")
-        _, (reachable, _unreachable) = nx.minimum_cut(graph, start, end, capacity="capacity_usd")
+        flow_cents, cent_dict = nx.maximum_flow(graph, start, end, capacity="capacity_cents")
+        _, (reachable, _unreachable) = nx.minimum_cut(graph, start, end, capacity="capacity_cents")
     except (nx.NetworkXError, nx.NetworkXUnbounded):
         # Disconnected endpoints and degenerate networks are answers, not bugs.
         return empty
 
+    flow_value = flow_cents / 100
     if flow_value <= _FLOW_EPSILON:
         return empty
+    flow_dict = {
+        tail: {head: cents / 100 for head, cents in heads.items()}
+        for tail, heads in cent_dict.items()
+    }
 
     # The cut is the frontier of the source-side partition: every edge leaving
     # it is saturated, and together they carry the entire max flow.
@@ -376,6 +549,7 @@ def _decompose_flow(
                 total_value_usd=float(carried),
                 hops=len(nodes) - 1,
                 weight=float(sum(edge["weight"] for edge in edges)),
+                traced_value_usd=float(carried),
             )
         )
 

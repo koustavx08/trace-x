@@ -3,9 +3,13 @@
 Pure in-memory fixtures: no database, no network, no event loop.
 """
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from src.analytics.correlation_engine import (
+    METHOD_IDENTIFIER,
+    METHOD_SAME_ADDRESS,
+    METHOD_TIME_VALUE,
     BridgeMatch,
     FiatCorrelation,
     correlate_fiat_to_chain,
@@ -372,3 +376,80 @@ def test_fiat_correlator_returns_empty_for_empty_inputs() -> None:
     assert correlate_fiat_to_chain([], []) == []
     assert correlate_fiat_to_chain([_pay("UPI-X", inr=1000.0, at=T0)], []) == []
     assert correlate_fiat_to_chain([], [_release("0xrel", usd=10.0, at=T0)]) == []
+
+
+def _with_id(transfer: Transfer, reference: str, protocol: str = "cctp") -> Transfer:
+    return replace(transfer, bridge_protocol=protocol, bridge_reference=reference)
+
+
+def test_shared_bridge_identifier_beats_a_closer_looking_pair() -> None:
+    source = _with_id(_out("0xsrc", value=10_000.0, at=T0), "77")
+    true_leg = _with_id(_in("0xtrue", value=9_000.0, at=T0 + timedelta(hours=5)), "77")
+    lookalike = _in("0xlook", value=10_000.0, at=T0 + timedelta(minutes=1))
+
+    (match,) = match_bridge_transfers([source], [lookalike, true_leg])
+
+    assert match.destination_tx == "0xtrue"
+    assert match.method == METHOD_IDENTIFIER
+    assert match.bridge_protocol == "cctp"
+    assert match.bridge_reference == "77"
+    assert match.value_delta_pct == 10.0
+    assert match.confidence == 0.99
+
+
+def test_legs_with_different_identifiers_are_never_paired() -> None:
+    source = _with_id(_out("0xsrc", value=10_000.0, at=T0), "1")
+    other = _with_id(_in("0xdst", value=10_000.0, at=T0 + timedelta(minutes=1)), "2")
+
+    assert match_bridge_transfers([source], [other]) == []
+
+
+def test_identifier_is_scoped_to_its_protocol() -> None:
+    source = _with_id(_out("0xsrc", value=10_000.0, at=T0), "1", "cctp")
+    other = _with_id(_in("0xdst", value=10_000.0, at=T0 + timedelta(minutes=1)), "1", "wormhole")
+
+    assert match_bridge_transfers([source], [other]) == []
+
+
+def test_recipient_matching_the_sender_ranks_above_a_closer_amount() -> None:
+    source = _out("0xsrc", value=10_000.0, at=T0)
+    stranger = _in("0xstranger", value=10_000.0, at=T0 + timedelta(minutes=1))
+    own = _in("0xown", value=9_850.0, at=T0 + timedelta(minutes=30), to=SUSPECT)
+
+    (match,) = match_bridge_transfers([source], [stranger, own])
+
+    assert match.destination_tx == "0xown"
+    assert match.method == METHOD_SAME_ADDRESS
+
+
+def test_identified_deposit_is_not_guessed_when_its_release_is_missing() -> None:
+    source = _with_id(_out("0xsrc", value=10_000.0, at=T0), "9")
+    lookalike = _in("0xlook", value=10_000.0, at=T0 + timedelta(minutes=1))
+
+    assert match_bridge_transfers([source], [lookalike]) == []
+
+    (guess,) = match_bridge_transfers([source], [lookalike], strict_identifiers=False)
+    assert guess.method == METHOD_TIME_VALUE
+
+
+def test_legs_without_identifiers_fall_back_to_time_and_value() -> None:
+    (match,) = match_bridge_transfers(
+        [_out("0xsrc", value=10_000.0, at=T0)],
+        [_in("0xdst", value=9_990.0, at=T0 + timedelta(minutes=2))],
+    )
+
+    assert match.method == METHOD_TIME_VALUE
+    assert match.bridge_reference is None
+
+
+def test_window_edges_are_inclusive_whatever_order_the_arrivals_come_in() -> None:
+    source = _out("0xsrc", value=10_000.0, at=T0)
+    arrivals = [
+        _in("0xafter", value=10_000.0, at=T0 + timedelta(seconds=3601)),
+        _in("0xedge", value=10_000.0, at=T0 + timedelta(seconds=3600)),
+        _in("0xbefore", value=10_000.0, at=T0 - timedelta(seconds=1)),
+    ]
+
+    (match,) = match_bridge_transfers([source], arrivals)
+
+    assert match.destination_tx == "0xedge"

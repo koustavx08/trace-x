@@ -58,6 +58,7 @@ from tenacity import (
 
 from src.core.config import get_settings
 from src.core.exceptions import ExternalServiceError
+from src.core.units import UNIT_BASE, UNIT_DECIMAL, VALUE_UNIT_KEY
 
 from .base import (
     BlockchainProvider,
@@ -374,6 +375,7 @@ class TronProvider(BlockchainProvider):
             metadata={
                 "chain": "tron",
                 "transfer_type": "trc20",
+                VALUE_UNIT_KEY: UNIT_BASE if decimals is None else UNIT_DECIMAL,
                 "raw_value": raw_value,
                 "decimals_known": decimals is not None,
             },
@@ -425,7 +427,12 @@ class TronProvider(BlockchainProvider):
                 token_decimals=TRX_DECIMALS,
                 method="TransferContract",
                 status=status,
-                metadata={"chain": "tron", "transfer_type": "trx", "raw_value": str(amount)},
+                metadata={
+                    "chain": "tron",
+                    "transfer_type": "trx",
+                    VALUE_UNIT_KEY: UNIT_DECIMAL,
+                    "raw_value": str(amount),
+                },
             )
 
         if contract_type == "TriggerSmartContract":
@@ -451,6 +458,7 @@ class TronProvider(BlockchainProvider):
                 metadata={
                     "chain": "tron",
                     "transfer_type": "trc20",
+                    VALUE_UNIT_KEY: UNIT_BASE if decimals is None else UNIT_DECIMAL,
                     "raw_value": str(amount),
                     "decimals_known": decimals is not None,
                 },

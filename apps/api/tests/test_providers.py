@@ -15,10 +15,12 @@ are written defensively (skip if not present yet) so they document the gap
 without failing the suite.
 """
 
+from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.core.units import transaction_amount
 from src.providers.base import (
     BlockchainTransaction,
     ChainInfo,
@@ -173,6 +175,49 @@ def _mock_response(json_data):
     response.json.return_value = json_data
     response.raise_for_status = MagicMock()
     return response
+
+
+class TestAlchemyTransferUnits:
+    def test_converted_value_is_marked_as_whole_units(self):
+        tx = _make_alchemy_provider()._parse_transfer(
+            {
+                "hash": "0x1",
+                "blockNum": "0x1",
+                "value": 2500.0,
+                "asset": "USDT",
+                "rawContract": {"address": "0xtoken", "decimal": "0x6", "value": "0x9502f900"},
+                "metadata": {"blockTimestamp": "2024-01-15T10:00:00Z"},
+            },
+            "erc20",
+        )
+        assert transaction_amount(tx, "ethereum") == Decimal("2500")
+        assert tx.token_decimals == 6
+        assert tx.token_symbol == "USDT"
+        assert tx.timestamp.year == 2024
+
+    def test_missing_value_falls_back_to_base_units(self):
+        tx = _make_alchemy_provider()._parse_transfer(
+            {
+                "hash": "0x1",
+                "blockNum": "0x1",
+                "value": None,
+                "rawContract": {"address": "0xtoken", "decimal": "0x6", "value": "0x9502f900"},
+            },
+            "erc20",
+        )
+        assert tx.value == "2500000000"
+        assert transaction_amount(tx, "ethereum") == Decimal("2500")
+
+    async def test_request_asks_for_block_timestamps(self):
+        provider = _make_alchemy_provider()
+        provider._http_client.post = AsyncMock(
+            return_value=_mock_response({"result": {"transfers": []}})
+        )
+
+        await provider.get_transactions_by_address(ADDRESS)
+
+        sent = provider._http_client.post.await_args.kwargs["json"]["params"][0]
+        assert sent["withMetadata"] is True
 
 
 class TestAlchemyProviderTransactions:

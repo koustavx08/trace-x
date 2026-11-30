@@ -1,11 +1,14 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core import NotFoundError, ValidationError, get_logger, get_session_context
 from src.core.metrics import investigations_total, wallet_analysis_total
+from src.core.units import storage_metadata, transaction_amount
 from src.core.validation import (
     get_chain_id_by_name,
     get_chain_info,
@@ -18,6 +21,29 @@ from src.schemas import InvestigationRunResponse, WalletResponse
 from ..providers import ProviderFactory
 
 logger = get_logger(__name__)
+
+
+async def stored_transaction_hashes(session: AsyncSession, transactions: list) -> set[str]:
+    """The hashes among `transactions` that already have a row."""
+    hashes = list({tx.tx_hash for tx in transactions})
+    if not hashes:
+        return set()
+    result = await session.execute(
+        select(Transaction.tx_hash).where(Transaction.tx_hash.in_(hashes))
+    )
+    return set(result.scalars().all())
+
+
+def native_total(transactions: list, chain: str) -> Decimal:
+    """Total native-coin amount moved; token transfers are not added to it."""
+    return sum(
+        (
+            transaction_amount(tx, chain) or Decimal(0)
+            for tx in transactions
+            if not tx.token_address
+        ),
+        Decimal(0),
+    )
 
 
 class WalletAnalysisService:
@@ -140,7 +166,11 @@ class WalletAnalysisService:
                     page_size=max_transactions,
                 )
 
+                stored = await stored_transaction_hashes(session, transactions)
                 for tx in transactions:
+                    if tx.tx_hash in stored:
+                        continue
+                    stored.add(tx.tx_hash)
                     db_tx = Transaction(
                         wallet_id=wallet_id,
                         tx_hash=tx.tx_hash,
@@ -154,7 +184,7 @@ class WalletAnalysisService:
                         token_symbol=tx.token_symbol,
                         method=tx.method,
                         is_suspicious=False,
-                        transaction_metadata=tx.metadata,
+                        transaction_metadata=storage_metadata(tx),
                     )
                     session.add(db_tx)
 
@@ -168,9 +198,7 @@ class WalletAnalysisService:
                             + [tx.to_address for tx in transactions]
                         )
                     ),
-                    "total_value_eth": str(
-                        sum(int(tx.value) for tx in transactions if tx.value.isdigit())
-                    ),
+                    "total_value_eth": str(native_total(transactions, wallet.chain)),
                     "chains_analyzed": [wallet.chain],
                 }
 
@@ -246,8 +274,9 @@ class WalletAnalysisService:
                 )
 
                 for tx in txs:
-                    value_eth = int(tx.value) / 1e18 if tx.value.isdigit() else 0
-                    if value_eth < min_value_eth:
+                    # The threshold is in whole units of the transferred asset.
+                    amount = transaction_amount(tx, wallet.chain)
+                    if amount is None or float(amount) < min_value_eth:
                         continue
 
                     edges.append(
@@ -255,7 +284,9 @@ class WalletAnalysisService:
                             "from": tx.from_address,
                             "to": tx.to_address,
                             "value": tx.value,
-                            "value_eth": value_eth,
+                            "amount": float(amount),
+                            "asset": tx.token_symbol,
+                            "value_eth": None if tx.token_address else float(amount),
                             "tx_hash": tx.tx_hash,
                             "block": tx.block_number,
                             "timestamp": tx.timestamp.isoformat(),
@@ -271,7 +302,7 @@ class WalletAnalysisService:
                                 "path": new_path,
                                 "length": len(new_path),
                                 "total_value_eth": sum(
-                                    int(e["value"]) / 1e18 for e in edges if e["to"] in new_path
+                                    e["value_eth"] or 0.0 for e in edges if e["to"] in new_path
                                 ),
                             }
                         )

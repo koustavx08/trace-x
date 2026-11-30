@@ -34,7 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { formatAddress } from "@/lib/utils";
+import { formatAddress, aggregateRiskScore } from "@/lib/utils";
 
 // --- Types ---
 
@@ -256,6 +256,12 @@ export interface CanvasRiskAssessment {
   factors: RiskFactorData[];
 }
 
+/** The ether amount of a transaction node; 0 for tokens and unknown amounts. */
+function etherAmount(data: GraphNode): number {
+  const isEther = !data.token_symbol || data.token_symbol.toUpperCase() === "ETH";
+  return isEther ? data.amount ?? 0 : 0;
+}
+
 export function computeCanvasRiskBreakdown(
   targetIdOrAddress: string | undefined,
   nodes: Node<GraphNode>[],
@@ -391,14 +397,14 @@ export function computeCanvasRiskBreakdown(
     let txVal = 0;
     let sampleTx = "";
     connectedTxNodes.forEach((tx) => {
-      const val = parseFloat(tx.data.value || "0");
+      const val = etherAmount(tx.data);
       if (val > 0) {
         txVal += val;
         sampleTx = tx.data.tx_hash || tx.id.replace(/^Transaction:[^:]+:/i, "");
       }
     });
 
-    const displayVal = txVal > 0 ? `${txVal.toFixed(2)} ETH` : "3.00 ETH";
+    const displayVal = txVal > 0 ? `${txVal.toFixed(2)} ETH` : "amount not recorded";
 
     factors.push({
       factor: "mixer_interaction",
@@ -406,14 +412,14 @@ export function computeCanvasRiskBreakdown(
       score: 95,
       weight: 0.25,
       weighted_score: 95 * 0.25,
-      description: `Direct on-chain interaction with ${mixerName} visible on canvas: ${displayVal} transferred${
+      description: `Direct on-chain interaction with ${mixerName} visible on canvas: ${displayVal}${txVal > 0 ? " transferred" : ""}${
         sampleTx ? ` (Tx: ${formatAddress(sampleTx)})` : ""
       }`,
       evidence: {
         mixer_name: mixerName,
         mixer_address: m.data.address || m.id,
         tx_hash: sampleTx,
-        value_eth: txVal || 3.0,
+        value_eth: txVal,
         hops: 1,
       },
       confidence: "high",
@@ -514,7 +520,7 @@ export function computeCanvasRiskBreakdown(
   // 6. ROUND AMOUNTS STRUCTURING (Only visible transactions)
   const roundTxs: Array<{ val: number; hash: string }> = [];
   connectedTxNodes.forEach((tx) => {
-    const val = parseFloat(tx.data.value || "0");
+    const val = etherAmount(tx.data);
     if (val >= 1.0 && Number.isInteger(val)) {
       roundTxs.push({ val, hash: tx.data.tx_hash || tx.id });
     }
@@ -540,7 +546,7 @@ export function computeCanvasRiskBreakdown(
   // 7. LARGE VALUE TRANSFERS
   const largeTxs: Array<{ val: number; hash: string }> = [];
   connectedTxNodes.forEach((tx) => {
-    const val = parseFloat(tx.data.value || "0");
+    const val = etherAmount(tx.data);
     if (val >= 5.0) {
       largeTxs.push({ val, hash: tx.data.tx_hash || tx.id });
     }
@@ -610,19 +616,7 @@ export function computeCanvasRiskBreakdown(
     };
   }
 
-  const totalWeight = factors.reduce((sum, f) => sum + f.weight, 0);
-  const sumWeighted = factors.reduce((sum, f) => sum + f.weighted_score, 0);
-  const baseScore = sumWeighted / totalWeight;
-  const maxScore = Math.max(...factors.map((f) => f.score));
-  const hasMultipleTypologies = factors.length >= 2;
-
-  let finalScore = hasMultipleTypologies ? Math.min(baseScore * 1.10, maxScore, 100.0) : baseScore;
-
-  if (factors.some((f) => f.severity === "critical")) {
-    finalScore = Math.max(finalScore, maxScore);
-  }
-
-  finalScore = Math.round(finalScore * 10) / 10;
+  const finalScore = Math.round(aggregateRiskScore(factors) * 10) / 10;
   const riskLevel: "critical" | "high" | "medium" | "low" =
     finalScore >= 80 ? "critical" : finalScore >= 60 ? "high" : finalScore >= 40 ? "medium" : "low";
 
@@ -707,16 +701,15 @@ function RiskFactorTableCard({
   const copyCourtProof = () => {
     const proofText = `=== COURT-ADMISSIBLE FORENSIC RISK BREAKDOWN ===
 Entity / Address: ${walletAddress || "Target Node"}
-Calculated Risk Score: ${overallScore ? overallScore.toFixed(1) : "94.7"} / 100 (${(riskLevel || "CRITICAL").toUpperCase()})
-Scoring Formula: S_final = min(S_base * 1.10, max(s_i), 100)
-Co-Occurrence Multiplier: 1.10 (Multi-Typology Compounding)
+Calculated Risk Score: ${overallScore !== undefined ? overallScore.toFixed(1) : "n/a"} / 100 (${(riskLevel || "CRITICAL").toUpperCase()})
+Scoring Formula: S = max_m [ 100 - (100 - s_m) * prod_{j != m} (1 - w_j * s_j / 100) ]
 
 RISK FACTORS & WEIGHTED CONTRIBUTIONS:
 ${factors
   .map(
     (f, idx) =>
       `[${idx + 1}] ${formatFactorLabel(f)} [${f.severity.toUpperCase()}]
-     Base Score: ${f.score} | Weight: ${f.weight.toFixed(2)} | Contribution: +${f.weighted_score.toFixed(2)}
+     Base Score: ${f.score} | Weight: ${f.weight.toFixed(2)} | w*s: ${f.weighted_score.toFixed(2)}
      Evidence: ${f.description}`
   )
   .join("\n\n")}
@@ -790,7 +783,7 @@ METHODOLOGICAL REFERENCES:
                 <div className="flex items-center gap-1 text-[11px] font-mono shrink-0">
                   <span className="text-muted-foreground">Score {f.score}</span>
                   <span className="font-bold text-purple-600 dark:text-purple-400">
-                    +{f.weighted_score.toFixed(2)} pts
+                    w·s {f.weighted_score.toFixed(2)}
                   </span>
                 </div>
               </div>
@@ -820,7 +813,7 @@ METHODOLOGICAL REFERENCES:
                 <th className="py-2 px-2 text-center">Severity</th>
                 <th className="py-2 px-2 text-right">Score</th>
                 <th className="py-2 px-2 text-right">Weight</th>
-                <th className="py-2 px-2 text-right">Contrib</th>
+                <th className="py-2 px-2 text-right">w·s</th>
                 <th className="py-2 px-3 text-left min-w-[200px]">On-Chain Evidence</th>
               </tr>
             </thead>
@@ -834,7 +827,7 @@ METHODOLOGICAL REFERENCES:
                   <td className="py-2 px-2 text-right font-mono text-muted-foreground">{f.score}</td>
                   <td className="py-2 px-2 text-right font-mono text-muted-foreground">{f.weight.toFixed(2)}</td>
                   <td className="py-2 px-2 text-right font-mono font-bold text-purple-600 dark:text-purple-400">
-                    +{f.weighted_score.toFixed(2)}
+                    {f.weighted_score.toFixed(2)}
                   </td>
                   <td className="py-2 px-3 text-[11px] text-muted-foreground leading-tight">
                     {f.description}
@@ -848,10 +841,10 @@ METHODOLOGICAL REFERENCES:
                   Compound Final Risk Score:
                 </td>
                 <td className="py-2 px-2 text-right font-mono font-bold text-red-600 dark:text-red-400 text-sm">
-                  {overallScore ? overallScore.toFixed(1) : "94.7"}
+                  {overallScore !== undefined ? overallScore.toFixed(1) : "n/a"}
                 </td>
                 <td className="py-2 px-3 text-[10px] text-muted-foreground italic">
-                  S_final = min(S_base × 1.10, max(s_i), 100)
+                  S = max_m [100 − (100 − s_m) · Π(1 − w_j·s_j/100)]
                 </td>
               </tr>
             </tfoot>
@@ -895,19 +888,19 @@ METHODOLOGICAL REFERENCES:
           <div className="mt-1.5 p-3 rounded-lg bg-background/80 border border-border/60 text-[11px] space-y-2 animate-in fade-in">
             <div className="font-semibold text-foreground flex items-center gap-1.5">
               <BookOpen className="w-3.5 h-3.5 text-primary" />
-              Mathematical Derivation & Weight Normalization
+              Score Aggregation
             </div>
             <p className="text-muted-foreground leading-relaxed">
-              Base score is computed as the normalized weighted average of active typology detectors:
+              One factor m is taken at face value and every other factor j closes a share of the gap that remains up to 100:
             </p>
             <div className="p-2 rounded bg-muted font-mono text-[10px] text-foreground">
-              S_base = Σ(w_i · s_i) / Σ(w_i)
+              R_m = 100 − (100 − s_m) · Π over j ≠ m of (1 − w_j·s_j/100)
             </div>
             <p className="text-muted-foreground leading-relaxed">
-              When multiple distinct laundering patterns co-occur (e.g., Mixer + Peel Chain + High Velocity), a 10% multi-typology compound multiplier is applied, clamped by the individual maximum factor score and 100.0:
+              The score is the largest R_m, so adding evidence never lowers it. The weights are heuristic settings, not fitted probabilities.
             </p>
             <div className="p-2 rounded bg-muted font-mono text-[10px] text-foreground">
-              S_final = min(S_base × 1.10, max(s_i), 100.0)
+              S = max_m R_m
             </div>
             <div className="pt-1 border-t border-border/40 text-[10px] text-muted-foreground space-y-0.5">
               <span className="font-semibold text-foreground">Academic Backing:</span>

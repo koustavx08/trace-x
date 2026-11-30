@@ -3,6 +3,8 @@ from typing import Any
 
 import structlog
 
+from src.core.units import token_amount, transaction_amount
+
 from .analytics import detect_communities, load_wallet_graph
 from .client import Neo4jClient
 from .models import (
@@ -55,6 +57,19 @@ def _load_metadata(value: Any) -> dict[str, Any]:
             return {}
         return decoded if isinstance(decoded, dict) else {}
     return {}
+
+
+def _node_amount(node: Any) -> float | None:
+    """A transaction node's amount in whole units, derived for older nodes."""
+    if node.get("amount") is not None:
+        return float(node["amount"])
+    amount = token_amount(
+        node.get("value"),
+        chain=node.get("chain"),
+        token_address=node.get("token_address"),
+        metadata=_load_metadata(node.get("metadata")),
+    )
+    return _as_float(amount)
 
 
 class GraphRepository:
@@ -144,14 +159,30 @@ class GraphRepository:
         await self._client.execute_write(query, {"updates": cleaned})
 
     async def upsert_transaction(self, tx: GraphTransaction) -> GraphTransaction:
+        """Create or update one transfer.
+
+        A transaction hash can carry several transfers (token transfers, UTXO
+        legs), so a node is identified by hash, chain, sender, recipient and
+        token. Sharing one node between them would let a path enter from one
+        transfer's sender and leave to another transfer's recipient.
+        """
+        # Nodes written before `token_key` existed adopt it instead of being
+        # duplicated by the MERGE below.
+        adopt = """
+        MATCH (t:Transaction {tx_hash: $tx_hash, chain: $chain,
+                              from_address: $from_address, to_address: $to_address})
+        WHERE t.token_key IS NULL AND coalesce(t.token_address, '') = $token_key
+        SET t.token_key = $token_key
+        """
         query = """
-        MERGE (t:Transaction {tx_hash: $tx_hash, chain: $chain})
+        MERGE (t:Transaction {tx_hash: $tx_hash, chain: $chain,
+                              from_address: $from_address, to_address: $to_address,
+                              token_key: $token_key})
         ON CREATE SET
             t.block_number = $block_number,
             t.timestamp = $timestamp,
-            t.from_address = $from_address,
-            t.to_address = $to_address,
             t.value = $value,
+            t.amount = $amount,
             t.value_usd = $value_usd,
             t.token_address = $token_address,
             t.token_symbol = $token_symbol,
@@ -162,6 +193,7 @@ class GraphRepository:
             t.metadata = $metadata,
             t.created_at = datetime()
         ON MATCH SET
+            t.amount = COALESCE($amount, t.amount),
             t.value_usd = COALESCE($value_usd, t.value_usd),
             t.is_suspicious = $is_suspicious,
             t.metadata = COALESCE($metadata, t.metadata)
@@ -175,7 +207,9 @@ class GraphRepository:
             "from_address": tx.from_address.lower(),
             "to_address": tx.to_address.lower(),
             "value": tx.value,
+            "amount": _as_float(transaction_amount(tx, tx.chain)),
             "value_usd": _as_float(tx.value_usd),
+            "token_key": tx.token_address.lower() if tx.token_address else "",
             "token_address": tx.token_address.lower() if tx.token_address else None,
             "token_symbol": tx.token_symbol,
             "method": tx.method,
@@ -184,32 +218,58 @@ class GraphRepository:
             "is_suspicious": tx.is_suspicious,
             "metadata": _dump_metadata(tx.metadata),
         }
+        await self._client.execute_write(adopt, params)
         await self._client.execute_write(query, params)
+        await self.link_transfer(tx)
         return tx
 
-    async def link_wallet_transaction(
-        self, wallet_address: str, chain: str, tx_hash: str, direction: str
-    ) -> None:
-        if direction == "sent":
-            query = """
-            MATCH (w:Wallet {address: $address, chain: $chain})
-            MATCH (t:Transaction {tx_hash: $tx_hash, chain: $chain})
-            MERGE (w)-[:SENT {timestamp: datetime()}]->(t)
-            """
-        else:
-            query = """
-            MATCH (w:Wallet {address: $address, chain: $chain})
-            MATCH (t:Transaction {tx_hash: $tx_hash, chain: $chain})
-            MERGE (t)-[:RECEIVED {timestamp: datetime()}]->(w)
-            """
-        await self._client.execute_write(
-            query,
-            {
-                "address": wallet_address.lower(),
-                "chain": chain,
-                "tx_hash": tx_hash.lower(),
-            },
+    async def link_transfer(self, tx: GraphTransaction) -> None:
+        """Connect a transfer to its own sender and recipient.
+
+        Both endpoints come from the transfer itself, never from whichever
+        wallet was being analysed, and a counterparty that is not yet in the
+        graph is created so that tracing can continue through it. Relationships
+        are merged without per-run properties, so a re-sync adds nothing.
+        """
+        match = """
+        MATCH (t:Transaction {tx_hash: $tx_hash, chain: $chain,
+                              from_address: $from_address, to_address: $to_address,
+                              token_key: $token_key})
+        """
+        create_wallet = """
+        MERGE (w:Wallet {address: $address, chain: $chain})
+        ON CREATE SET w.risk_score = 0.0, w.entity_confidence = 'UNKNOWN',
+                      w.created_at = datetime()
+        """
+        params = {
+            "tx_hash": tx.tx_hash.lower(),
+            "chain": tx.chain,
+            "from_address": tx.from_address.lower(),
+            "to_address": tx.to_address.lower(),
+            "token_key": tx.token_address.lower() if tx.token_address else "",
+        }
+        ends = (
+            (params["from_address"], "MERGE (w)-[r:SENT]->(t)"),
+            (params["to_address"], "MERGE (t)-[r:RECEIVED]->(w)"),
         )
+        # Drop links left by earlier syncs that attached a transfer to a wallet
+        # other than its own endpoint.
+        await self._client.execute_write(
+            f"{match} OPTIONAL MATCH (a:Wallet)-[r:SENT]->(t) "
+            "WHERE a.address <> t.from_address DELETE r "
+            "WITH DISTINCT t OPTIONAL MATCH (t)-[q:RECEIVED]->(b:Wallet) "
+            "WHERE b.address <> t.to_address DELETE q",
+            params,
+        )
+        for address, relate in ends:
+            # Contract creations and coinbase outputs have an empty endpoint.
+            if not address:
+                continue
+            query = (
+                f"{match} WITH t {create_wallet} WITH w, t {relate} "
+                "ON CREATE SET r.timestamp = t.timestamp"
+            )
+            await self._client.execute_write(query, {**params, "address": address})
 
     async def upsert_entity(self, entity: GraphEntity) -> GraphEntity:
         query = """
@@ -514,6 +574,8 @@ class GraphRepository:
                             "type": "transaction",
                             "tx_hash": node["tx_hash"],
                             "value": node.get("value"),
+                            "amount": _node_amount(node),
+                            "token_symbol": node.get("token_symbol"),
                             "value_usd": node.get("value_usd"),
                         }
                     )
@@ -545,15 +607,20 @@ class GraphRepository:
         return detect_communities(graph, attributes, min_cluster_size)
 
     async def get_wallet_stats(self, address: str, chain: str) -> dict[str, Any]:
+        # Totals are in USD: raw values are in different units per asset and
+        # cannot be added. The two directions are aggregated separately so that
+        # one does not multiply the rows of the other.
         query = """
         MATCH (w:Wallet {address: $address, chain: $chain})
         OPTIONAL MATCH (w)-[:SENT]->(t:Transaction)
+        WITH w, collect(DISTINCT t) AS sent
         OPTIONAL MATCH (t2:Transaction)-[:RECEIVED]->(w)
+        WITH w, sent, collect(DISTINCT t2) AS received
         RETURN w,
-               count(DISTINCT t) as sent_count,
-               count(DISTINCT t2) as received_count,
-               sum(CASE WHEN t.value IS NOT NULL THEN toFloat(t.value) ELSE 0 END) as total_sent,
-               sum(CASE WHEN t2.value IS NOT NULL THEN toFloat(t2.value) ELSE 0 END) as total_received
+               size(sent) AS sent_count,
+               size(received) AS received_count,
+               reduce(s = 0.0, x IN sent | s + coalesce(x.value_usd, 0.0)) AS total_sent,
+               reduce(s = 0.0, x IN received | s + coalesce(x.value_usd, 0.0)) AS total_received
         """
         result = await self._client.execute_query(
             query, {"address": address.lower(), "chain": chain}

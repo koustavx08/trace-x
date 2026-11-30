@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import require_supervisor
 from src.core import ConflictError, NotFoundError, get_session
 from src.models import AttributionStatus, Case, Wallet
 from src.schemas import PaginatedResponse, WalletCreate, WalletResponse, WalletUpdate
@@ -152,6 +153,7 @@ async def update_wallet(
     "/{wallet_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete wallet",
+    dependencies=[Depends(require_supervisor)],
     description="Delete a wallet record by ID.",
 )
 async def delete_wallet(wallet_id: UUID, session: AsyncSession = Depends(get_session)) -> None:

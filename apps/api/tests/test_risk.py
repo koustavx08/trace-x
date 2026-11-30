@@ -10,13 +10,19 @@ reachable `tracex_test` Postgres database and skip cleanly if one isn't
 available (see tests/fixtures_db.py).
 """
 
+import random
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-from fixtures_db import api_client, db_session  # noqa: F401
+from fixtures_db import anon_client, api_client, db_session  # noqa: F401
 
 from src.analytics.attribution_engine import AttributionEvidence, AttributionType, VASPAttribution
-from src.analytics.risk_engine import risk_scoring_engine
+from src.analytics.risk_engine import (
+    RiskFactor,
+    RiskFactorType,
+    RiskSeverity,
+    risk_scoring_engine,
+)
 from src.graph.models import ConfidenceLevel, EntityType, GraphWallet
 
 
@@ -135,6 +141,48 @@ class TestRiskScoringEngine:
 # ---------------------------------------------------------------------------
 # /risk/wallets/{id}/assess -- real DB wallet lookup, pure scoring logic
 # ---------------------------------------------------------------------------
+
+
+def _factor(score: float, weight: float) -> RiskFactor:
+    return RiskFactor(
+        factor_type=RiskFactorType.ROUND_AMOUNTS,
+        severity=RiskSeverity.LOW,
+        score=score,
+        weight=weight,
+        description="test",
+    )
+
+
+class TestScoreAggregation:
+    score = staticmethod(risk_scoring_engine._calculate_overall_score)
+
+    def test_single_factor_keeps_its_own_score(self):
+        assert self.score([_factor(95, 0.25)]) == 95
+
+    def test_weak_evidence_does_not_dilute_strong_evidence(self):
+        strong = [_factor(95, 0.25)]
+        assert self.score([*strong, _factor(20, 0.05)]) > self.score(strong)
+
+    def test_no_active_factor_scores_zero(self):
+        assert self.score([]) == 0.0
+        assert self.score([_factor(0, 0.3)]) == 0.0
+
+    def test_never_decreases_when_evidence_is_added_or_strengthened(self):
+        rng = random.Random(7)
+        for _ in range(3000):
+            factors = [
+                _factor(rng.uniform(0, 100), rng.uniform(0, 0.6)) for _ in range(rng.randint(1, 8))
+            ]
+            before = self.score(factors)
+            strongest = max(f.score for f in factors)
+            assert strongest - 1e-9 <= before <= 100
+
+            extra = _factor(rng.uniform(0, 100), rng.uniform(0, 0.6))
+            assert self.score([*factors, extra]) >= before - 1e-9
+
+            target = rng.choice(factors)
+            target.score = min(100.0, target.score + rng.uniform(0, 40))
+            assert self.score(factors) >= before - 1e-9
 
 
 class TestAssessEndpoint:

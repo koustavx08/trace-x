@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
@@ -125,8 +125,8 @@ async def get_report_task_status(task_id: str) -> ReportTaskStatusResponse:
 async def create_report(
     report_data: ReportCreate,
     case_id: UUID = Query(..., description="Case ID"),
-    generated_by: UUID = Query(..., description="User ID who generated the report"),
     session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
 ) -> ReportResponse:
     from src.models import Case, InvestigationRun
 
@@ -151,7 +151,7 @@ async def create_report(
         findings=report_data.findings,
         risk_assessment=report_data.risk_assessment,
         graph_snapshot=report_data.graph_snapshot,
-        generated_by=generated_by,
+        generated_by=current_user.id,
         format=report_data.format,
     )
     session.add(report)
@@ -211,24 +211,6 @@ async def get_report(
     return ReportResponse.model_validate(report)
 
 
-async def _resolve_user(request: Request, session: AsyncSession) -> User:
-    """Resolve current authenticated user, falling back to active user for demo flows."""
-    try:
-        user = await get_current_user(request=request, credentials=None, session=session)
-        if user:
-            return user
-    except Exception:
-        pass
-
-    result = await session.execute(
-        select(User).where(User.is_active).order_by(User.created_at.asc()).limit(1)
-    )
-    fallback_user = result.scalar_one_or_none()
-    if fallback_user:
-        return fallback_user
-    raise NotFoundError("User", "No active user found to associate with report")
-
-
 @router.post(
     "/draft-statutory-notice",
     response_model=ReportResponse,
@@ -238,10 +220,9 @@ async def _resolve_user(request: Request, session: AsyncSession) -> User:
 )
 async def draft_statutory_notice(
     payload: DraftStatutoryNoticeRequest,
-    request: Request,
     session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
 ) -> ReportResponse:
-    user = await _resolve_user(request, session)
     target_addr = payload.wallet_address.strip()
 
     # 1. Look up wallet in DB if exists

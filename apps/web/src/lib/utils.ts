@@ -31,6 +31,36 @@ export function formatCurrency(value: number | string, currency = "USD"): string
   }).format(n);
 }
 
+/**
+ * An amount in whole units of its asset. The API converts base units using the
+ * asset's own decimals, so no scaling happens in the browser.
+ */
+export function formatAssetAmount(amount?: number | null, symbol?: string | null): string {
+  if (amount === undefined || amount === null || !Number.isFinite(amount)) return "-";
+  const text = amount.toLocaleString("en-US", { maximumFractionDigits: 6 });
+  return symbol ? `${text} ${symbol}` : text;
+}
+
+/**
+ * Combine risk factors so that more evidence never lowers the result. Mirrors
+ * `_calculate_overall_score` in the API's risk engine: one factor is taken at
+ * face value, every other factor closes a share w * s / 100 of the remaining gap
+ * to 100, and the largest such result is the score.
+ */
+export function aggregateRiskScore(factors: Array<{ score: number; weight: number }>): number {
+  const active = factors.filter((f) => f.score > 0);
+  const scores = active.map((f) => Math.min(f.score, 100));
+  const keeps = active.map((f, i) => 1 - (Math.min(Math.max(f.weight, 0), 1) * scores[i]) / 100);
+
+  return scores.reduce((best, score, lead) => {
+    const remaining = keeps.reduce(
+      (gap, keep, other) => (other === lead ? gap : gap * keep),
+      100 - score
+    );
+    return Math.max(best, Math.min(100 - remaining, 100));
+  }, 0);
+}
+
 export function formatDate(date: string | Date): string {
   const d = typeof date === "string" ? new Date(date) : date;
   return new Intl.DateTimeFormat("en-US", {

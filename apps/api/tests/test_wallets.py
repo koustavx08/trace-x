@@ -8,7 +8,7 @@ tests/fixtures_db.py for why).
 
 from uuid import uuid4
 
-from fixtures_db import api_client, db_session  # noqa: F401
+from fixtures_db import anon_client, api_client, db_session  # noqa: F401
 
 
 async def _create_case(api_client):

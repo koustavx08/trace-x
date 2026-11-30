@@ -11,9 +11,11 @@ from celery import shared_task
 
 from src.core import get_session_context
 from src.core.metrics import investigations_total, wallet_analysis_total
+from src.core.units import storage_metadata
 from src.intelligence import entity_intelligence
 from src.models import InvestigationRun, InvestigationStatus
 from src.reports import report_generator
+from src.services.wallet_analysis import native_total, stored_transaction_hashes
 
 from ..analytics import risk_scoring_engine
 from ..graph.models import ConfidenceLevel, EntityType, GraphEntity, GraphTransaction, GraphWallet
@@ -88,9 +90,17 @@ def wallet_analysis_task(self, wallet_id: str, trace_depth: int = 5, max_transac
                     page_size=max_transactions,
                 )
 
-                # Store transactions
+                # Store transactions. `tx_hash` is unique in this table, so a
+                # hash that is already stored (by an earlier run, or as another
+                # transfer of the same transaction) is not inserted again. The
+                # graph below still receives every transfer.
+                stored = await stored_transaction_hashes(session, transactions)
                 graph_transactions = []
                 for tx in transactions:
+                    graph_transactions.append(tx)
+                    if tx.tx_hash in stored:
+                        continue
+                    stored.add(tx.tx_hash)
                     db_tx = Transaction(
                         wallet_id=wallet.id,
                         tx_hash=tx.tx_hash,
@@ -104,10 +114,9 @@ def wallet_analysis_task(self, wallet_id: str, trace_depth: int = 5, max_transac
                         token_symbol=tx.token_symbol,
                         method=tx.method,
                         is_suspicious=False,
-                        transaction_metadata=tx.metadata,
+                        transaction_metadata=storage_metadata(tx),
                     )
                     session.add(db_tx)
-                    graph_transactions.append(tx)
 
                 # Sync to Neo4j
                 graph_wallet = GraphWallet(
@@ -135,16 +144,12 @@ def wallet_analysis_task(self, wallet_id: str, trace_depth: int = 5, max_transac
                         token_address=tx.token_address,
                         token_symbol=tx.token_symbol,
                         method=tx.method,
-                        is_suspicious=tx.is_suspicious,
-                        metadata=tx.metadata,
+                        gas_used=tx.gas_used,
+                        gas_price=tx.gas_price,
+                        metadata=storage_metadata(tx),
                     )
+                    # Links the transfer to its own sender and recipient.
                     await graph_repository.upsert_transaction(graph_tx)
-                    await graph_repository.link_wallet_transaction(
-                        wallet.address, wallet.chain, tx.tx_hash, "sent"
-                    )
-                    await graph_repository.link_wallet_transaction(
-                        tx.to_address, wallet.chain, tx.tx_hash, "received"
-                    )
 
                 # Entity enrichment
                 await entity_intelligence.enrich_wallet(wallet.address, wallet.chain)
@@ -203,9 +208,7 @@ def wallet_analysis_task(self, wallet_id: str, trace_depth: int = 5, max_transac
                             + [tx.to_address for tx in graph_transactions]
                         )
                     ),
-                    "total_value_eth": str(
-                        sum(int(tx.value) for tx in graph_transactions if tx.value.isdigit())
-                    ),
+                    "total_value_eth": str(native_total(graph_transactions, wallet.chain)),
                     "risk_assessment": assessment.to_dict(),
                     "chains_analyzed": [wallet.chain],
                 }
@@ -357,12 +360,6 @@ def graph_sync_task(self, wallet_id: str):
                     metadata=tx.transaction_metadata or {},
                 )
                 await graph_repository.upsert_transaction(graph_tx)
-                await graph_repository.link_wallet_transaction(
-                    wallet.address, wallet.chain, tx.tx_hash, "sent"
-                )
-                await graph_repository.link_wallet_transaction(
-                    tx.to_address, wallet.chain, tx.tx_hash, "received"
-                )
 
             if wallet.entity_name and wallet.entity_confidence:
                 entity = GraphEntity(

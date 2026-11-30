@@ -163,10 +163,14 @@ class GraphQueries:
         WHERE w.tx_count > 10
         MATCH path = (w)-[:SENT|RECEIVED*2..{max_rel_depth}]->(:Wallet)
         WITH w, path, [n IN nodes(path) WHERE n:Transaction] AS txs
-        WHERE size(txs) >= $min_hops
-          AND ALL(t IN txs WHERE toFloat(t.value) > $min_value)
         WITH w, path, txs,
-             reduce(total = 0.0, t IN txs | total + toFloat(t.value)) AS total_value,
+             [t IN txs | coalesce(t.amount,
+                  CASE WHEN t.token_address IS NULL THEN toFloat(t.value) / 1e18 END)]
+             AS amounts
+        WHERE size(txs) >= $min_hops
+          AND ALL(a IN amounts WHERE a > $min_value)
+        WITH w, path, txs,
+             reduce(total = 0.0, a IN amounts | total + a) AS total_value,
              [n IN nodes(path) WHERE n:Wallet | n.address] AS addresses
         WHERE total_value > $min_value * $min_hops
         RETURN w.address AS origin, addresses, total_value, size(txs) AS hops
@@ -178,7 +182,7 @@ class GraphQueries:
             {
                 "chain": chain,
                 "min_hops": min_hops,
-                "min_value": min_value_eth * 1e18,
+                "min_value": min_value_eth,
             },
         )
         return [dict(r) for r in result]
@@ -294,7 +298,7 @@ class GraphQueries:
         WHERE t.timestamp >= $start_date AND t.timestamp <= $end_date
         RETURN datetime.truncate($truncate_unit, t.timestamp) as bucket,
                count(*) as tx_count,
-               sum(toFloat(t.value)) as total_value,
+               sum(coalesce(t.value_usd, 0.0)) as total_value,
                collect(t.tx_hash)[0..5] as sample_txs
         ORDER BY bucket
         """
@@ -323,7 +327,7 @@ class GraphQueries:
         RETURN e,
                count(DISTINCT w) as wallet_count,
                count(DISTINCT t) as tx_count,
-               sum(toFloat(t.value)) as total_value,
+               sum(coalesce(t.value_usd, 0.0)) as total_value,
                collect(DISTINCT w.address)[0..20] as wallet_addresses
         """
         result = await self._client.execute_query(

@@ -23,6 +23,7 @@ available, while still exercising the real DB code path whenever Postgres
 """
 
 from collections.abc import AsyncGenerator
+from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -31,9 +32,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from src.auth import create_access_token
 from src.core.config import get_settings
 from src.core.database import Base, get_session
 from src.main import app
+from src.models import User, UserRole
 
 
 def _test_database_url() -> str:
@@ -84,8 +87,8 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 
 
 @pytest.fixture
-async def api_client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
-    """An httpx AsyncClient wired to the FastAPI app, with `get_session`
+async def anon_client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+    """An httpx AsyncClient, with no credentials, wired to the FastAPI app, with `get_session`
     overridden to hand out the `tracex_test`-backed `db_session` instead of
     the real dev/prod database `main.py`/`core.database` otherwise points
     at. Depends on `db_session`, so it skips under the same conditions.
@@ -126,3 +129,38 @@ async def api_client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, No
         audit_logger.set_session_factory(previous_factory)
         await audit_engine.dispose()
         app.dependency_overrides.pop(get_session, None)
+
+
+async def make_user(session: AsyncSession, role: UserRole) -> User:
+    """Persist an active user with the given role."""
+    user = User(
+        id=uuid4(),
+        email=f"{role.value}.{uuid4().hex[:10]}@example.com",
+        full_name=f"Test {role.value}",
+        role=role,
+        hashed_password="not-used-by-token-auth",
+        is_active=True,
+    )
+    session.add(user)
+    await session.commit()
+    return user
+
+
+def bearer_headers(user: User) -> dict[str, str]:
+    """An Authorization header carrying a real access token for `user`."""
+    token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role.value})
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+async def api_client(
+    anon_client: AsyncClient, db_session: AsyncSession
+) -> AsyncGenerator[AsyncClient, None]:
+    """`anon_client` signed in as an administrator, through the real token path.
+
+    The signed-in row is available as `api_client.user`.
+    """
+    user = await make_user(db_session, UserRole.ADMIN)
+    anon_client.headers.update(bearer_headers(user))
+    anon_client.user = user  # type: ignore[attr-defined]
+    yield anon_client

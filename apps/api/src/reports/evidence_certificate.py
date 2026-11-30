@@ -39,7 +39,7 @@ logger = structlog.get_logger(__name__)
 
 # Version stamped into the certificate's system metadata. Courts ask which build of the
 # software produced the exhibit; bump this when the certification format changes.
-CERTIFICATE_FORMAT_VERSION = "1.0.0"
+CERTIFICATE_FORMAT_VERSION = "2.0.0"
 
 # sha256 of the empty byte string. Doubles as the Merkle root of an empty record set and
 # as the genesis link of the hash chain, so both are defined for zero records instead of
@@ -146,21 +146,67 @@ def sha256_of_record(record: EvidenceRecord) -> str:
     return _sha256_hex(canonical_json(envelope))
 
 
-def merkle_root(hashes: Sequence[str]) -> str:
-    """Compute the Merkle root over `hashes` (pairwise SHA-256, last node duplicated).
+def _leaf_hash(record_hash: str) -> str:
+    return hashlib.sha256(b"\x00" + bytes.fromhex(record_hash)).hexdigest()
 
-    An odd level duplicates its final node -- the convention Bitcoin uses -- so every
-    level pairs cleanly. An empty record set yields sha256(b"").
+
+def _node_hash(left: str, right: str) -> str:
+    return hashlib.sha256(b"\x01" + bytes.fromhex(left) + bytes.fromhex(right)).hexdigest()
+
+
+def _next_level(level: Sequence[str]) -> list[str]:
+    """Pair neighbours; an unpaired last node moves up unchanged."""
+    paired = [_node_hash(level[i], level[i + 1]) for i in range(0, len(level) - 1, 2)]
+    if len(level) % 2:
+        paired.append(level[-1])
+    return paired
+
+
+def merkle_root(hashes: Sequence[str]) -> str:
+    """Compute the Merkle root over record digests, in the manner of RFC 6962.
+
+    Leaves are hashed as SHA-256(0x00 || digest) and internal nodes as
+    SHA-256(0x01 || left || right), so a node can never be passed off as a
+    record. An unpaired node is promoted rather than duplicated: duplicating it
+    would give `[a, b, c]` and `[a, b, c, c]` the same root. An empty record set
+    yields sha256(b"").
     """
     if not hashes:
         return EMPTY_HASH
 
-    level = list(hashes)
+    level = [_leaf_hash(h) for h in hashes]
     while len(level) > 1:
-        if len(level) % 2:
-            level.append(level[-1])
-        level = [_sha256_hex(level[i] + level[i + 1]) for i in range(0, len(level), 2)]
+        level = _next_level(level)
     return level[0]
+
+
+def merkle_proof(hashes: Sequence[str], index: int) -> list[tuple[str, str]]:
+    """Inclusion proof for the record at `index`.
+
+    Each step is `(side, sibling_hash)`, side being where the sibling sits. The
+    proof has at most ceil(log2 n) steps, and lets one exhibit be checked against
+    the signed root without disclosing any other record.
+    """
+    if not 0 <= index < len(hashes):
+        raise IndexError(f"record index {index} is outside 0..{len(hashes) - 1}")
+
+    proof: list[tuple[str, str]] = []
+    level = [_leaf_hash(h) for h in hashes]
+    while len(level) > 1:
+        sibling = index ^ 1
+        if sibling < len(level):
+            proof.append(("left" if sibling < index else "right", level[sibling]))
+        level = _next_level(level)
+        index //= 2
+    return proof
+
+
+def verify_inclusion(record_hash: str, proof: Sequence[tuple[str, str]], root: str) -> bool:
+    """Does `proof` lead from this record digest to `root`?"""
+    node = _leaf_hash(record_hash)
+    for side, sibling in proof:
+        node = _node_hash(sibling, node) if side == "left" else _node_hash(node, sibling)
+    return node == root
 
 
 def build_hash_chain(hashes: Sequence[str]) -> tuple[str, ...]:
@@ -190,6 +236,9 @@ def _default_system_metadata(generated_at: datetime) -> dict[str, Any]:
         "python_version": platform.python_version(),
         "python_implementation": platform.python_implementation(),
         "hash_algorithm": "SHA-256",
+        "merkle_construction": "RFC 6962 (leaf 0x00, node 0x01, unpaired node promoted)",
+        # Stated on the certificate itself: no third party has attested the time.
+        "timestamp_source": "server system clock; not a trusted third-party timestamp",
         "byte_order": sys.byteorder,
     }
 
@@ -658,12 +707,19 @@ def generate_certificate_html(certificate: EvidenceCertificate) -> str:
     <strong>CHAIN LENGTH:</strong> {len(certificate.hash_chain)} link(s)
 </div>
 <p style="font-size: 8.5pt; color: #475569;">
-    The Merkle root is computed by pairwise SHA-256 reduction of the record digests, the
-    final node of an odd level being duplicated. The hash chain is computed as
-    h(i) = SHA-256(h(i-1) || digest(i)). Any alteration, substitution, deletion or
-    re-ordering of a certified record after extraction changes the root and breaks the
-    chain from the affected position onwards, and is therefore detectable upon
-    re-computation by an independent examiner.
+    Leaf i of the Merkle tree is SHA-256(0x00 || digest(i)) and each parent is
+    SHA-256(0x01 || left || right); an unpaired node moves up unchanged. The hash chain
+    is h(i) = SHA-256(h(i-1) || digest(i)). To verify, recompute every digest from the
+    produced records, rebuild the root and chain, and compare them with the values
+    above. Any later alteration, substitution, deletion or re-ordering changes them.
+</p>
+<p style="font-size: 8.5pt; color: #475569;">
+    Limits: these values show that records match this certificate. They do not show
+    that the records were correct when extracted, and a person able to replace both the
+    records and the certificate can recompute them. The extraction time is read from
+    the server clock and has not been attested by a trusted timestamping authority. The
+    signed paper copy, or an independently timestamped copy of the root, is what fixes
+    the values in time.
 </p>
 
 <div class="section-heading">Part C &mdash; System Environment Metadata</div>

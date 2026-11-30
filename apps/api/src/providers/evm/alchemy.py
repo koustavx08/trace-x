@@ -3,6 +3,7 @@ from datetime import datetime
 import structlog
 
 from src.core.exceptions import ProviderNotConfiguredError
+from src.core.units import UNIT_BASE, UNIT_DECIMAL, VALUE_UNIT_KEY
 
 from ..base import BlockchainTransaction, WalletBalance
 from .base import EVMProvider
@@ -63,6 +64,46 @@ class AlchemyProvider(EVMProvider):
                 message=f"Alchemy rejected the configured API key (HTTP {status_code}).",
             ) from error
 
+    def _parse_transfer(self, transfer: dict, category: str | None = None) -> BlockchainTransaction:
+        """One `alchemy_getAssetTransfers` row.
+
+        `value` is already divided by the token's decimals. When Alchemy cannot
+        do that (`value` is null) only the raw base-unit integer is available.
+        """
+        category = category or transfer.get("category")
+        raw = transfer.get("rawContract") or {}
+        legacy = transfer.get("erc20Metadata") or {}
+        decimals = legacy.get("decimals")
+        if decimals is None and raw.get("decimal"):
+            decimals = int(raw["decimal"], 16)
+
+        amount = transfer.get("value")
+        if amount is not None:
+            value, unit = str(amount), UNIT_DECIMAL
+        else:
+            value, unit = str(int(raw.get("value") or "0x0", 16)), UNIT_BASE
+
+        price = legacy.get("price")
+        stamp = (transfer.get("metadata") or {}).get("blockTimestamp")
+        return BlockchainTransaction(
+            tx_hash=transfer.get("hash", ""),
+            block_number=int(transfer["blockNum"], 16) if transfer.get("blockNum") else 0,
+            timestamp=datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            if stamp
+            else datetime.utcnow(),
+            from_address=transfer.get("from") or "",
+            to_address=transfer.get("to") or "",
+            value=value,
+            value_usd=amount * price if price and amount is not None else None,
+            token_address=raw.get("address")
+            if category in ("erc20", "erc721", "erc1155")
+            else None,
+            token_symbol=legacy.get("symbol") or transfer.get("asset"),
+            token_decimals=decimals,
+            method=transfer.get("function"),
+            metadata={"alchemy_category": category, VALUE_UNIT_KEY: unit},
+        )
+
     async def get_transactions_by_address(
         self,
         address: str,
@@ -77,8 +118,9 @@ class AlchemyProvider(EVMProvider):
             params = {
                 "fromAddress": checksum_addr,
                 "category": ["external", "internal", "erc20", "erc721", "erc1155"],
-                "maxCount": min(page_size, 1000),
-                "pageKey": None,
+                # Without this the response carries no block timestamps.
+                "withMetadata": True,
+                "maxCount": hex(min(page_size, 1000)),
             }
 
             if start_block > 0:
@@ -101,37 +143,7 @@ class AlchemyProvider(EVMProvider):
             transactions = []
 
             for transfer in transfers:
-                tx = BlockchainTransaction(
-                    tx_hash=transfer.get("hash", ""),
-                    block_number=int(transfer.get("blockNum", "0"), 16)
-                    if transfer.get("blockNum")
-                    else 0,
-                    timestamp=datetime.fromisoformat(
-                        transfer.get("metadata", {})
-                        .get("blockTimestamp", "")
-                        .replace("Z", "+00:00")
-                    )
-                    if transfer.get("metadata", {}).get("blockTimestamp")
-                    else datetime.utcnow(),
-                    from_address=transfer.get("from", ""),
-                    to_address=transfer.get("to", ""),
-                    value=str(transfer.get("value", 0)),
-                    value_usd=transfer.get("value")
-                    * transfer.get("erc20Metadata", {}).get("price", 0)
-                    if transfer.get("erc20Metadata", {}).get("price")
-                    else None,
-                    token_address=transfer.get("rawContract", {}).get("address")
-                    if transfer.get("category") in ["erc20", "erc721", "erc1155"]
-                    else None,
-                    token_symbol=transfer.get("erc20Metadata", {}).get("symbol")
-                    if transfer.get("erc20Metadata")
-                    else None,
-                    token_decimals=transfer.get("erc20Metadata", {}).get("decimals")
-                    if transfer.get("erc20Metadata")
-                    else None,
-                    method=transfer.get("function", None),
-                    metadata={"alchemy_category": transfer.get("category")},
-                )
+                tx = self._parse_transfer(transfer)
                 transactions.append(tx)
 
             return transactions
@@ -156,7 +168,8 @@ class AlchemyProvider(EVMProvider):
             params = {
                 "fromAddress": checksum_addr,
                 "category": ["erc20"],
-                "maxCount": 1000,
+                "withMetadata": True,
+                "maxCount": hex(1000),
             }
 
             if token_address:
@@ -182,30 +195,7 @@ class AlchemyProvider(EVMProvider):
             transactions = []
 
             for transfer in transfers:
-                tx = BlockchainTransaction(
-                    tx_hash=transfer.get("hash", ""),
-                    block_number=int(transfer.get("blockNum", "0"), 16)
-                    if transfer.get("blockNum")
-                    else 0,
-                    timestamp=datetime.fromisoformat(
-                        transfer.get("metadata", {})
-                        .get("blockTimestamp", "")
-                        .replace("Z", "+00:00")
-                    )
-                    if transfer.get("metadata", {}).get("blockTimestamp")
-                    else datetime.utcnow(),
-                    from_address=transfer.get("from", ""),
-                    to_address=transfer.get("to", ""),
-                    value=str(transfer.get("value", 0)),
-                    value_usd=transfer.get("value")
-                    * transfer.get("erc20Metadata", {}).get("price", 0)
-                    if transfer.get("erc20Metadata", {}).get("price")
-                    else None,
-                    token_address=transfer.get("rawContract", {}).get("address"),
-                    token_symbol=transfer.get("erc20Metadata", {}).get("symbol"),
-                    token_decimals=transfer.get("erc20Metadata", {}).get("decimals"),
-                    metadata={"alchemy_category": "erc20"},
-                )
+                tx = self._parse_transfer(transfer, category="erc20")
                 transactions.append(tx)
 
             return transactions

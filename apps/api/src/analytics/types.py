@@ -49,6 +49,10 @@ class Transfer:
     chain: str = "ethereum"
     asset: str = "ETH"
     block_number: int | None = None
+    #: Identifier a bridge writes on both legs of one transfer (a deposit id,
+    #: message id or nonce), with the protocol that issued it.
+    bridge_protocol: str | None = None
+    bridge_reference: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "from_address", normalize_address(self.from_address))

@@ -30,7 +30,7 @@ Given that, this file tests two things:
 from uuid import uuid4
 
 import pytest
-from fixtures_db import api_client, db_session  # noqa: F401
+from fixtures_db import anon_client, api_client, db_session  # noqa: F401
 
 
 async def _create_case(db_session):

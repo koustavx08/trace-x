@@ -6,9 +6,10 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import get_current_user
 from src.core import NotFoundError, get_session
 from src.core.config import get_settings
-from src.models import Case
+from src.models import Case, User, UserRole
 
 from .schemas import (
     AIQueryRequest,
@@ -61,12 +62,14 @@ class ChatSessionStore:
         )
 
     @classmethod
-    async def get_or_create(cls, session_id: str | None = None) -> ChatSession:
+    async def get_or_create(
+        cls, session_id: str | None = None, owner_id: str | None = None
+    ) -> ChatSession:
         if session_id:
             existing = await cls.get(session_id)
             if existing:
                 return existing
-        new_session = ChatSession(session_id=session_id or str(uuid4()))
+        new_session = ChatSession(session_id=session_id or str(uuid4()), owner_id=owner_id)
         await cls._save(new_session)
         return new_session
 
@@ -89,6 +92,15 @@ class ChatSessionStore:
     async def delete(cls, session_id: str) -> bool:
         deleted = await cls._get_redis().delete(cls._key(session_id))
         return bool(deleted)
+
+
+def _require_session_access(chat_session: ChatSession, user: User) -> None:
+    """A conversation is readable by its owner, supervisors and administrators."""
+    if chat_session.owner_id == str(user.id):
+        return
+    if user.role in (UserRole.SUPERVISOR, UserRole.ADMIN):
+        return
+    raise HTTPException(status_code=403, detail="This chat session belongs to another user")
 
 
 @router.post(
@@ -136,8 +148,16 @@ async def query_investigation_assistant(
 async def chat_with_assistant(
     request: ChatRequest,
     session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
 ):
-    chat_session = await ChatSessionStore.get_or_create(request.session_id)
+    existing = await ChatSessionStore.get(request.session_id) if request.session_id else None
+    if existing:
+        _require_session_access(existing, current_user)
+        chat_session = existing
+    else:
+        chat_session = await ChatSessionStore.get_or_create(
+            request.session_id, owner_id=str(current_user.id)
+        )
 
     if request.case_id:
         chat_session.case_id = request.case_id
@@ -191,10 +211,12 @@ async def chat_with_assistant(
 )
 async def get_chat_history(
     session_id: str,
+    current_user: User = Depends(get_current_user),
 ):
     session = await ChatSessionStore.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Chat session not found")
+    _require_session_access(session, current_user)
     return {
         "session_id": session.session_id,
         "case_id": session.case_id,
@@ -217,7 +239,11 @@ async def get_chat_history(
 )
 async def delete_chat_history(
     session_id: str,
+    current_user: User = Depends(get_current_user),
 ):
+    existing = await ChatSessionStore.get(session_id)
+    if existing:
+        _require_session_access(existing, current_user)
     await ChatSessionStore.delete(session_id)
     return {"status": "deleted"}
 
