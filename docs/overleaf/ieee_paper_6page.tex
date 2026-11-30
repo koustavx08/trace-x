@@ -1,0 +1,536 @@
+% TRACE-X research paper, IEEE conference format (A4, two columns).
+% Compile with pdfLaTeX. Self-contained: no .bib file or image files needed.
+% Six-page version. Measured values come from the JSON files in experiments/
+% and the test suites.
+\documentclass[conference,a4paper]{IEEEtran}
+\IEEEoverridecommandlockouts
+\PassOptionsToPackage{hyphens}{url}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{cite}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\renewcommand\IEEEkeywordsname{Keywords}
+\newcommand{\tx}{TRACE-X}
+
+% IEEEtran sets the abstract and keywords in small bold type and joins their
+% labels to the text with a long dash. These definitions use the body font
+% (not bold) and a colon instead.
+\makeatletter
+\def\abstract{\normalfont\normalsize\textit{\abstractname}:\ \relax\@IEEEgobbleleadPARNLSP}
+\def\IEEEkeywords{\normalfont\normalsize\textit{\IEEEkeywordsname}:\ \relax\@IEEEgobbleleadPARNLSP}
+\makeatother
+
+% Slightly tighter float placement.
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.8}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{7pt plus 2pt minus 2pt}
+\setlength{\intextsep}{7pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
+
+\begin{document}
+
+\title{TRACE-X: A Graph-Based Platform for Tracing and Explaining Suspicious Cryptocurrency Fund Flows}
+
+\author{
+\IEEEauthorblockN{Koustav Singh}
+\IEEEauthorblockA{\small
+\textit{Department of Information}\\
+\textit{Technology}\\
+\textit{Techno Main Salt Lake}\\
+Kolkata, India\\
+koustavsinghcollege@gmail.com
+}
+\and
+\IEEEauthorblockN{Akshay Amrendra}
+\IEEEauthorblockA{\small
+\textit{Department of Information}\\
+\textit{Technology}\\
+\textit{Techno Main Salt Lake}\\
+Kolkata, India\\
+akshxytiwari@gmail.com
+}
+\and
+\IEEEauthorblockN{Stuti Purkait}
+\IEEEauthorblockA{\small
+\textit{Department of Information}\\
+\textit{Technology}\\
+\textit{Techno Main Salt Lake}\\
+Kolkata, India\\
+purkaitstuti@gmail.com
+}
+\and
+\IEEEauthorblockN{Dr. Subhamita Mukherjee}
+\IEEEauthorblockA{\small
+\textit{Department of Information}\\
+\textit{Technology}\\
+\textit{Techno Main Salt Lake}\\
+Kolkata, India\\
+subhamita.mukherjee@gmail.com
+}
+}
+
+\maketitle
+
+
+\begin{abstract}
+Investigators who receive a suspect cryptocurrency address must follow funds through intermediaries and judge which movements are suspicious. This paper presents \tx, a case-oriented platform that combines a transaction graph, deterministic analytics engines that cite the transactions behind each finding, a monotone risk score and a Merkle-tree evidence manifest. We revise its tracing and detection methods and compare them with the previous version on seeded synthetic scenarios. The F1-score rose from 64.8\% to 88.7\% for fan detection (precision 79.8\%, recall 99.9\%, accuracy 87.3\%, false-positive rate 25.3\%), from 55.8\% to 83.3\% for peel chains (95.3\%, 74.0\%, 85.2\%, 3.7\%), from 22.5\% to 74.3\% for cycles (59.1\%, 100\%, 65.4\%, 69.3\%) and from 2.9\% to 75.4\% for pairwise clustering (100\%, 60.5\%, 99.5\%, 0\%). Eight engines each processed 100,000 synthetic transfers within 2.2\,s. On BybitML, labelled data from the 2025 Bybit theft, tracing the stolen funds identified laundering wallets with 96.2\% precision and 84.6\% recall, no better than the previous version. Pattern matches covered few labelled transfers: fan matches were precise on Ethereum (95.2\%) and peel matches on Bitcoin (91.5\%), while the revised Ethereum peel and cycle matches were worse than chance.
+\end{abstract}
+
+\begin{IEEEkeywords}
+blockchain forensics, anti-money laundering, taint analysis, temporal motifs, cross-chain tracing, digital evidence
+\end{IEEEkeywords}
+
+\section{Introduction}
+Public blockchains record every transfer but identify parties only by addresses. Chainalysis estimated that illicit addresses received at least USD 154 billion in 2025 \cite{chainalysis2026}, and international guidance asks countries to supervise virtual asset service providers under a risk-based approach \cite{fatf2021}. A victim complaint often provides little more than one address. Following the money by hand is slow, funds are split, chained, looped or moved to another ledger, and mixing with other funds means that the question of where they went has no answer without an accounting convention. A conclusion is useful only if an investigator can state why it was reached, and later alteration of exported records should be detectable.
+
+\emph{Research gap.} Recent work has advanced individual tasks: classifying phishing and laundering activity \cite{li2022,wu2026,fu2026flow}, associating the two sides of bridge transfers \cite{lin2024,lin2025} and tracing funds through mixers and decentralised finance \cite{xing2026,fu2026mix}. A casework tool needs several of these at once, and also needs findings that name their transactions and can be reproduced, visible uncertainty when history or protocol data are missing, records that can be checked one at a time, and measured false alarms on lawful activity that resembles laundering. Learned detectors further depend on scarce labels \cite{lorenz2020}, and their evaluation has pitfalls \cite{alghuried2026}.
+
+\emph{Novelty and contributions.} \tx{} claims no new theory of tracing and is not compared with commercial products. Its novelty lies in combining established techniques under one evidence contract and reporting their uncertainty. The contributions are: (i) an architecture separating data collection, graph storage and side-effect-free engines; (ii) revised taint, fan, peel, cycle, clustering, flow, bridge-matching, risk and evidence algorithms that correct measured defects; (iii) corrected graph linking and token units, with role-based access control; and (iv) a before-and-after evaluation with precision, recall, F1-score, accuracy and false-positive rate, scalability up to 100,000 transfers and a test on labelled data from a real theft.
+
+\section{Literature Survey}\label{sec:lit}
+\emph{Graphs and laundering behaviour.} Meiklejohn \emph{et al.} clustered Bitcoin addresses heuristically and identified services \cite{meiklejohn2013}, and Victor proposed clustering heuristics for Ethereum \cite{victor2020}. For mixed funds, M\"oser \emph{et al.} analysed blacklisting policies \cite{moser2014}, and Anderson \emph{et al.} argued for first-in-first-out (FIFO) tracing and contrasted it with poison and haircut tainting \cite{anderson2018}. FlowShield combines semantic parsing with fund-flow tracking, reports an average F1-score of 98.0\% and introduces BybitML \cite{fu2026flow}. FPTracer reports 98.6\% recall of known addresses across DeFi, bridges and mixers on 20 cases \cite{xing2026}, and MixGuard reports 97.89\% precision on mixer laundering \cite{fu2026mix}.
+
+\emph{Cross-chain tracing.} Yousaf \emph{et al.} followed funds across ledgers \cite{yousaf2019}. CONNECTOR reports associating all bridge deposits and 95.81\% of withdrawals \cite{lin2024}, and a method for twelve bridges reports a 91.75\% F1-score \cite{lin2025}. A systematisation found that fewer than half of surveyed data sets and artefacts remained accessible \cite{zheng2026}.
+
+\emph{Learning and benchmarks.} Labelled Bitcoin resources include a graph of over 200,000 transactions \cite{weber2019}, an extension with over 800,000 wallets \cite{elmougy2023} and Elliptic2 with 122,000 subgraphs \cite{bellei2024}. Ethereum phishing has been studied with network embedding \cite{wu2022}, temporal transaction aggregation (81.6\% F1) \cite{li2022} and temporal graph contrastive learning (87.23\% transaction-level F1) \cite{wu2026}. Newer resources include Real-CATS \cite{shi2025} and AMLBench, with 24 real incidents \cite{fu2026bench}.
+
+\emph{Foundations and comparison.} Temporal motifs are formalised in \cite{paranjape2017}; \tx{} uses VF2 matching \cite{cordella2004}, NetworkX \cite{hagberg2008} and the Merkle tree of Certificate Transparency \cite{rfc6962}. Table~\ref{tab:related} lists recent studies and Table~\ref{tab:compare} contrasts approach families with \tx. The cited studies are generally stronger on their own task and validated on broader data; their results are not comparable with ours. \tx{} instead covers the steps around one case with inspectable rules that need no labels, at the cost of thresholds an adversary can learn.
+
+\begin{table*}[t]
+\centering
+\caption{Recent Studies (2022 to 2026) and Their Relation to \tx. Results Are Those Reported by the Authors on Their Own Data and Are Not Comparable Across Rows.}
+\label{tab:related}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{36mm}>{\raggedright\arraybackslash}p{39mm}>{\raggedright\arraybackslash}p{47mm}>{\raggedright\arraybackslash}p{40mm}@{}}
+\toprule
+Study & Task & Technique or resource & Reported result or size\\
+\midrule
+Wu \emph{et al.}, 2022 \cite{wu2022} & Ethereum phishing accounts & Network embedding with amounts and times & Detection study\\
+Li \emph{et al.}, 2022 \cite{li2022} & Ethereum phishing & Temporal aggregation graph network & AUC 92.8\%, F1 81.6\%\\
+Wu \emph{et al.}, 2022 \cite{tutela2022} & Privacy on Ethereum and a mixer & Open-source assessment tool & Tool\\
+Elmougy and Liu, 2023 \cite{elmougy2023} & Illicit Bitcoin transactions and wallets & Labelled data with machine learning & Over 800,000 addresses\\
+Bellei \emph{et al.}, 2024 \cite{bellei2024} & Laundering subgraphs & Subgraph representation learning & 122,000 labelled subgraphs\\
+Lin \emph{et al.}, 2024 \cite{lin2024} & Bridge transaction association & Automatic cross-chain association & 100\% deposits, 95.81\% withdrawals\\
+Lin \emph{et al.}, 2025 \cite{lin2025} & Cross-chain transaction discovery & Tracing across twelve bridges & F1 91.75\%\\
+Shi \emph{et al.}, 2025 \cite{shi2025} & Criminal address detection & Training data set & 209,399 labelled addresses\\
+Fu \emph{et al.}, 2026 \cite{fu2026flow} & Money laundering detection & Semantic parsing and flow tracking & Average F1 98.0\%\\
+Xing \emph{et al.}, 2026 \cite{xing2026} & DeFi, bridge and mixer tracing & Ethereum fund tracing & 98.6\% known-address recall\\
+Fu \emph{et al.}, 2026 \cite{fu2026mix} & Mixer laundering & Mixer-focused detection & Precision 97.89\%\\
+Wu \emph{et al.}, 2026 \cite{wu2026} & Ethereum phishing & Temporal graph contrastive learning & F1 87.23\% and 94.19\%\\
+Fu \emph{et al.}, 2026 \cite{fu2026bench} & Agent-based investigation & Real-incident benchmark & 24 cases, 5.05 million records\\
+\midrule
+This work & Case-oriented investigation & Deterministic engines with cited transactions and evidence manifest & Synthetic scenarios and one real incident (Section~\ref{sec:eval})\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[t]
+\centering
+\caption{Typical Properties of Approach Families and of \tx}
+\label{tab:compare}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{19mm}>{\raggedright\arraybackslash}p{19mm}>{\raggedright\arraybackslash}p{21mm}>{\raggedright\arraybackslash}p{22mm}@{}}
+\toprule
+Aspect & Learned detectors & Bridge and mixer tracing & \tx\\
+\midrule
+Main output & Class or score & Linked transfers or addresses & Case findings with hashes\\
+Labelled data & Needed to train supervised models & Method specific & Not needed by rules\\
+Coverage & One detection task & One protocol family or service type & Several tasks, each simpler\\
+Mixed funds & Implicit in features & Method specific & Haircut, FIFO and range\\
+Export integrity & Outside the task & Outside the task & Merkle manifest and inclusion proofs\\
+Real-data accuracy & Reported & Reported & One incident\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Proposed Method}\label{sec:method}
+\subsection{Model and Architecture}
+A transfer $e=(h,u,v,x,t)$ has hash $h$, sender $u$, receiver $v$, value $x>0$ and time $t$; the transfers form a directed temporal multigraph. In Fig.~\ref{fig:arch}, a web client calls a FastAPI service, PostgreSQL holds case records, Neo4j holds the graph and Celery workers collect data through Redis. A submitted address is validated, its transactions are fetched, stored, linked and risk-scored, and the engines then run on demand. Ordering and tie-breaking are deterministic. A request loads at most 20,000 transfers; taint stops at 6 hops and searches have fixed work caps, so a result is a statement about the part searched.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=2.8mm,
+  box/.style={draw, rounded corners=1pt, align=center, minimum height=6mm, text width=70mm},
+  half/.style={draw, rounded corners=1pt, align=center, minimum height=8mm, text width=20.5mm},
+  a/.style={-{Latex[length=1.6mm]}}]
+\node[box] (ui) {Web client (Next.js): cases, graph, risk, reports};
+\node[box, below=of ui] (api) {REST API (FastAPI) with JWT authentication};
+\node[box, below=of api] (eng) {Analytics: taint, motif, clustering, flow, correlation, risk, attribution, evidence};
+\node[half, below=of eng] (neo) {Neo4j\\graph};
+\node[half, left=3mm of neo] (pg) {PostgreSQL\\records};
+\node[half, right=3mm of neo] (red) {Redis and\\Celery};
+\node[box, below=of neo] (prov) {Providers: EVM chains, Bitcoin, Tron; entity intelligence};
+\draw[a] (ui) -- (api);
+\draw[a] (api) -- (eng);
+\draw[a] (eng) -- (neo);
+\draw[a] (eng.south -| pg) -- (pg);
+\draw[a] (eng.south -| red) -- (red);
+\draw[a] (prov) -- (neo);
+\end{tikzpicture}
+\caption{Architecture of \tx.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Taint With Mixed and Missing Funds}
+Transfers are processed in time order, applying payments into a wallet before its spends within one block. A theft is named by transaction hash or by wallet, amount and time. Under haircut, a transfer of $x$ from wallet $u$ with balance $b_u$ and tainted balance $\tau_u$ carries
+\begin{equation}
+c=\min\!\left(\frac{\tau_u}{b_u}\,x,\;\tau_u\right).
+\label{eq:haircut}
+\end{equation}
+Under FIFO each wallet keeps a queue of lots and $c$ is the taint in the oldest lots spent. Both are reported. An extract rarely holds a whole history: the shortfall $s_u$ is the largest excess of observed spending over receipts. Unseen funds are treated as clean and read in two ways, arriving only when needed (\emph{late}) or held before the first transfer, using $s_u$ or an archived balance (\emph{opening}). The two results can be reported as a range, which shows sensitivity and is not a bound. Algorithm~\ref{alg:taint} gives the procedure; spent taint is debited even beyond the hop limit.
+
+\begin{algorithm}[t]
+\caption{Taint Propagation With Incomplete Histories}
+\label{alg:taint}
+\footnotesize
+\begin{algorithmic}[1]
+\Require transfers $E$, sources $S$, theft hashes $Q$, model $M$, horizon $H$, reading $U$, balances $B$
+\State $L\gets$ \Call{CausalTimeOrder}{$E$}; $s\gets$ \Call{Shortfall}{$L,S$}
+\If{$U=$ opening}
+  \State give each wallet $w$ clean balance $B[w]$ if known, else $s_w$
+\EndIf
+\ForAll{$(h,u,v,x,t)\in L$}
+  \State seed every source in $S$ that is due by $t$ at hop 0
+  \State $c\gets$ \Call{Debit}{$u,x,M$} \Comment{(\ref{eq:haircut}) or FIFO lots}
+  \If{$h\in Q$}
+    \State $c\gets x$; hop$(v)\gets 0$
+  \ElsIf{hop$(u)$ is undefined \textbf{or} hop$(u)\ge H$}
+    \State $c\gets 0$
+  \ElsIf{$c>0$}
+    \State hop$(v)\gets\min($hop$(v)$, hop$(u)+1)$
+  \EndIf
+  \State credit $v$ with value $x$ of which $c$ is tainted
+\EndFor
+\State \Return tainted receipts, ratios, hops and shortfalls
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Temporal Laundering Patterns}
+\emph{Fan-out/fan-in.} One source pays at least three intermediaries that forward to one sink. In place of a fixed 30-minute window, a leg may take up to $T_{\max}=6$\,h, but its allowed amount deviation falls with delay $\Delta$:
+\begin{equation}
+\epsilon(\Delta)=\epsilon_0-(\epsilon_0-\epsilon_1)\max\!\left(0,\tfrac{\Delta-T}{T_{\max}-T}\right),
+\label{eq:eps}
+\end{equation}
+with $\epsilon_0=0.25$, $\epsilon_1=0.05$ and $T=30$\,min. Legs are split into bursts at gaps above $T_{\max}$. A burst is kept only if its intermediaries are at least half of all wallets the source paid in that period, which rejects payrolls in which few recipients pay one exchange.
+
+\emph{Peel chains.} From each incoming amount $a$, the walker follows the largest outgoing transfer within 3 days carrying at least $0.6a$. Side payments between $0.005a$ and $0.4a$, totalling at most $0.4a$, are peels, so peels may be split and irregular. Link and peels must not exceed $a$ plus later receipts (2\% slack). One hop without a peel may relay at least 98\%. The delay limit is per hop, and at least three hops must peel. The walk is greedy.
+
+\emph{Cycles.} A loop of 2 to 6 wallets must advance in time, close within 24\,h and keep $v_{\min}/v_{\max}\ge0.7$. The previous version accepted only loops starting at the alphabetically first wallet. Every transfer is now tried as the first hop, wallets that cannot regain the start are pruned, at most 8 non-dominated value ranges are extended per next wallet, rotations are reported once and truncation is flagged. Algorithm~\ref{alg:cycle} gives the search.
+
+\begin{algorithm}[t]
+\caption{Time-Ordered Cycle Search}
+\label{alg:cycle}
+\footnotesize
+\begin{algorithmic}[1]
+\Require transfers $E$ in time order, length $K$, window $W_c$, retention $\rho_{\min}$
+\ForAll{first transfers $e_1=(u_0\to u_1)\in E$}
+  \State push path $(e_1)$ on a stack
+  \While{the stack is not empty and work caps allow}
+    \State pop path $p$ ending at wallet $y$
+    \ForAll{$e=(y\to z)$ no earlier than the end of $p$}
+      \If{$t(e)>t(e_1)+W_c$ \textbf{or} retention $<\rho_{\min}$} skip
+      \ElsIf{$z=u_0$} record the loop under its rotation-free key
+      \ElsIf{$z$ is new and can reach $u_0$ in time left in $K$}
+        \State push $p+e$ unless a kept range dominates it
+      \EndIf
+    \EndFor
+  \EndWhile
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Flow Paths, Clustering and Bridges}
+\emph{Flow paths.} Inverse-log value weights let large unrelated transfers attract the path. The revision searches individual time-ordered transfers, tracing an amount $c$ that starts at the sum reported stolen, with cost
+\begin{equation}
+\psi(c,x)=-\ln\frac{\min(c,x)}{\max(c,x)}+0.05,
+\label{eq:w}
+\end{equation}
+then sets $c\gets\min(c,x)$; paths have at most 8 hops. A time-agnostic maximum flow \cite{goldberg1988}, solved in integer cents, gives an upper bound.
+
+\emph{Clustering.} Addresses are merged in disjoint sets \cite{tarjan1975}. Small first payments from one funder to at least three new addresses within an hour previously merged unrelated service customers. The funded wallets must now also pay a common collector, which is neither the funder nor a known service, with at least three of them forming half or more of its payers. Unmoved wallets stay unlinked.
+
+\emph{Bridge matching.} Deposits and releases sharing a protocol and message reference are paired first, within eight days; references must come from decoded bridge logs or an explorer. Other legs are paired within 1\,h and 2\% value difference, ranking same-address recipients first. In the default strict mode, an identified deposit is matched by identifier or left unmatched.
+
+\subsection{Monotone Risk Score}
+Twelve rules (sanctions, mixer, peel chain, high-risk entity, rapid movement, round and large amounts, bridge, contract use, new wallet, low-liquidity token and dusting) give scores $s_i\in[0,100]$ with weights $\omega_i$ from 0.30 down to 0.02. The previous weighted average could fall when adverse evidence was added. With $A$ the active set,
+\begin{equation}
+R=\max_{m\in A}\Bigl[100-(100-s_m)\prod_{j\in A,\,j\ne m}\Bigl(1-\frac{\omega_j s_j}{100}\Bigr)\Bigr]
+\label{eq:risk}
+\end{equation}
+($R=0$ if $A$ is empty). Each term is non-decreasing in every score, and a new factor only shrinks the remaining gaps and adds a candidate, so $R$ never falls with further evidence. Weights are not fitted. Service providers are separately ranked by label confidence and path length as leads, not proof of ownership.
+
+\subsection{Evidence Manifest}
+Each record is serialised as canonical JSON and hashed to $d_i$ with SHA-256 \cite{fips1804}. Following \cite{rfc6962}, a leaf is $H(\texttt{00}\|d_i)$, a node $H(\texttt{01}\|a\|b)$ and an unpaired node is promoted; duplicating it, as before, lets different lists share a root \cite{voight2012}. A hash chain also fixes order. \emph{Full verification} recomputes every digest, the count, root and chain. \emph{Inclusion verification} checks one record by hashing it with at most $\lceil\log_2 n\rceil$ sibling values, each on its side, and comparing with the root. A match proves integrity only against a root kept or signed outside the system, not source correctness. The timestamp is the server clock: with no trusted time-stamping authority \cite{rfc3161}, public anchor or signature, existence at that time cannot be proved to a third party. The certificate draft cites Section 63 of the Bharatiya Sakshya Adhiniyam \cite{bsa2023} and has not been legally reviewed.
+
+\section{Implementation}\label{sec:impl}
+The backend uses Python, FastAPI, SQLAlchemy and Celery; the frontend uses Next.js and TypeScript. EVM chains, Bitcoin and Tron have data providers. \emph{Token units:} each provider records whether amounts are in base or whole units; conversion uses supplied decimals, a token table or the chain's native precision, and returns no value if precision is unknown instead of assuming 18 decimals. \emph{Graph construction:} the previous task made the analysed wallet the sender of every transaction. Each transaction node is now linked from its own sender to its own receiver, missing wallets are created and stale links removed; the queries were tested with a substitute client, not a running Neo4j server. \emph{Access control:} bcrypt passwords, tokens in HTTP-only cookies and analyst, supervisor and administrator roles now protect all data and investigation routes, and deletion needs a higher role. Of 76 operations, 6 required sign-in before and 70 do now; the rest are health checks and login, refresh and logout. There is no per-case ownership.
+
+\section{Experimental Analysis}\label{sec:eval}
+\subsection{Setup}
+Tests ran on Linux with Python 3.11 and two cores of a 2.10\,GHz Xeon with 7\,GB of memory. Of 505 backend tests, 503 passed and 2 were expected failures, covering 69\% of 7,316 statements; 73 frontend tests passed. Both versions received identical inputs. Synthetic fan, peel and cycle tasks used 800, 600 and 400 positive scenarios and as many negatives, including payrolls, remitting agents, supply chains, household spending and refunds. A positive counts only if a match covers the planted structure, and a negative is a false alarm if anything is reported. Clustering used 200 trials scored over wallet pairs, with a service funding unrelated customers who pay merchants that have many other payers (shared) or none (isolated).
+
+\begin{table}[t]
+\centering
+\caption{Detection Performance (\%): Previous (P.) and Revised (R.) Versions}
+\label{tab:metrics}
+\footnotesize
+\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Task & Ver. & Prec. & Rec. & F1 & Acc. & FPR\\
+\midrule
+Fan & P. & 86.9 & 51.6 & 64.8 & 71.9 & 7.8\\
+ & R. & 79.8 & 99.9 & 88.7 & 87.3 & 25.3\\
+Peel chain & P. & 80.8 & 42.7 & 55.8 & 66.3 & 10.2\\
+ & R. & 95.3 & 74.0 & 83.3 & 85.2 & 3.7\\
+Cycle & P. & 21.5 & 23.5 & 22.5 & 18.9 & 85.8\\
+ & R. & 59.1 & 100 & 74.3 & 65.4 & 69.3\\
+Clustering, shared & P. & 1.5 & 98.4 & 2.9 & 20.5 & 80.4\\
+merchants & R. & 100 & 60.5 & 75.4 & 99.5 & 0.0\\
+Clustering, isolated & P. & 1.5 & 98.4 & 2.9 & 20.5 & 80.4\\
+merchants & R. & 46.6 & 60.5 & 52.6 & 98.7 & 0.8\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Detection on Synthetic Data}
+All four detectors in Table~\ref{tab:metrics} improved in F1-score and accuracy, at a cost. Fan recall for delays up to 1\,h rose from 59.5\% to 100\% of planted fans, and delays of 6\,h from 0\% to 100\%, but flagged agent remittances rose from 30\% to 100\%: structurally they match layering. Six or more decoy payments also defeat the coverage rule. Peel false alarms fell on random and household traffic but rose on supply chains (7.5\% to 10.5\%). Cycle search found every planted loop (Table~\ref{tab:cycle}), yet reported 38.5\% of random benign scenarios and every refund. 
+
+\begin{table}[t]
+\centering
+\caption{Cycle Search on 100 Graphs per Cell: Previous / Revised}
+\label{tab:cycle}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}rccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{Planted loop found (\%), length $k$} & Random graphs\\
+\cmidrule(lr){2-5}
+Transfers & 2 & 3 & 4 & 6 & flagged (\%)\\
+\midrule
+500 & 48/100 & 35/100 & 25/100 & 22/100 & 30/6\\
+1,000 & 54/100 & 40/100 & 24/100 & 18/100 & 87/25\\
+2,000 & 15/100 & 12/100 & 14/100 & 10/100 & 97/70\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Clustering recall fell, mainly because unmoved wallets cannot be corroborated. For flow, the previous weight returned the planted route in 3.8\% of 400 trials, the new search in 42.2\% without and 100\% with the stolen amount.
+
+\emph{Taint.} In 200 same-timestamp four-hop chains, hash ordering reached the end in 3\% of trials and causal ordering in all. With 25 to 100\% of earlier history removed (Table~\ref{tab:history}), only 11.5 to 28.2\% of wallets had the late estimate within 1\% of the full-history value, and the two-reading range contained it for at most 41\%; true opening balances restored it exactly.
+
+\begin{table}[t]
+\centering
+\caption{Taint With Truncated History (USD Errors per Wallet)}
+\label{tab:history}
+\footnotesize
+\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{@{}rlrrrr@{}}
+\toprule
+Removed & Model & Within 1\% & Mean err. & Covered & Width\\
+\midrule
+25\% & haircut & 16.0\% & 971 & 30.5\% & 388\\
+ & FIFO & 28.2\% & 2,812 & 39.0\% & 1,055\\
+50\% & haircut & 14.8\% & 1,128 & 30.9\% & 494\\
+ & FIFO & 26.6\% & 3,240 & 38.1\% & 1,287\\
+75\% & haircut & 13.6\% & 1,595 & 34.3\% & 786\\
+ & FIFO & 25.1\% & 4,278 & 40.9\% & 2,019\\
+100\% & haircut & 11.5\% & 2,788 & 40.7\% & 1,689\\
+ & FIFO & 18.5\% & 6,657 & 41.0\% & 3,900\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{Risk, units and evidence.} In 20,000 trials, an added factor lowered the previous score in 45.6\% of cases and never the revised one. Large USDT, WBTC, TRX and BTC transfers, previously flagged only as dusting, now raise round and large-amount flags. Manifest alterations were all detected over 200 trials per type, and inclusion proofs for 100,000 records needed at most 17 steps.
+
+\begin{table}[t]
+\centering
+\caption{Bridge Matching (\%) With 1,000 and 20,000 Unrelated Transfers; $p$ Is the Probability That a Leg Carries Its Identifier}
+\label{tab:bridge}
+\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+ & \multicolumn{4}{c}{1,000} & \multicolumn{4}{c}{20,000}\\
+\cmidrule(lr){2-5}\cmidrule(l){6-9}
+Matcher & Prec. & Rec. & F1 & FPR & Prec. & Rec. & F1 & FPR\\
+\midrule
+Previous & 73.9 & 94.2 & 82.8 & 28.0 & 23.8 & 46.6 & 31.5 & 95.9\\
+Revised, $p=0$ & 77.4 & 98.9 & 86.8 & 27.8 & 43.3 & 84.8 & 57.3 & 95.9\\
+$p=0.5$, strict & 83.0 & 74.9 & 78.7 & 14.9 & 55.3 & 68.0 & 61.0 & 47.6\\
+$p=0.5$, fallback & 77.8 & 99.2 & 87.2 & 27.8 & 45.3 & 88.8 & 60.0 & 95.9\\
+$p=1$, strict & 100 & 100 & 100 & 0 & 100 & 100 & 100 & 0\\
+$p=1$, fallback & 78.3 & 100 & 87.9 & 27.7 & 51.0 & 100 & 67.6 & 95.9\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{Bridges.} Table~\ref{tab:bridge} shows that precision without identifiers degrades with traffic. Complete identifiers remove all errors in strict mode; these were supplied by the generator.
+
+\subsection{Scalability}
+Each engine ran on random graphs with half as many wallets as transfers (bridge: $n/20$ deposits, $n$ arrivals); time is the median of three runs, or one run above 10\,s, and extra memory is the \texttt{tracemalloc} peak (Table~\ref{tab:scale}, Fig.~\ref{fig:scale}). Peak resident memory was 409\,MB. Indexing releases by time cut bridge matching from 197\,s to 22.3\,s with identical matches. Some revised engines, notably peel detection, are slower than before.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{loglogaxis}[width=0.98\columnwidth, height=46mm,
+ xlabel={Transfers}, ylabel={Time (s)}, ymajorgrids, font=\footnotesize,
+ legend columns=3, legend style={at={(0.5,1.03)}, anchor=south, draw=none, font=\scriptsize}]
+\addplot[thick, mark=*] coordinates {(1000,0.0025)(5000,0.0136)(10000,0.0488)(20000,0.0759)(50000,0.284)(100000,0.754)};
+\addplot[thick, mark=square*] coordinates {(1000,0.0105)(5000,0.0405)(10000,0.152)(20000,0.375)(50000,0.879)(100000,2.18)};
+\addplot[thick, mark=triangle*] coordinates {(1000,0.0496)(5000,0.236)(10000,0.370)(20000,1.278)(50000,5.854)(100000,11.30)};
+\addplot[thick, dashed, mark=diamond*] coordinates {(1000,0.0018)(5000,0.028)(10000,0.152)(20000,0.465)(50000,4.204)(100000,22.32)};
+\addplot[thick, dotted, mark=o] coordinates {(1000,0.193)(5000,5.37)(10000,22.48)(20000,114.19)};
+\legend{Haircut, Cycle, Max flow, Bridge, Cycle (previous)}
+\end{loglogaxis}
+\end{tikzpicture}
+\caption{Run time against number of transfers on logarithmic axes.}
+\label{fig:scale}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Run Time and Memory by Number of Transfers}
+\label{tab:scale}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{Revised time (s)} & Extra MB & Prev. (s)\\
+\cmidrule(lr){2-4}
+Engine & 1,000 & 10,000 & 100,000 & at 100,000 & at 100,000\\
+\midrule
+Haircut taint & 0.003 & 0.049 & 0.75 & 54.9 & 0.66\\
+FIFO taint & 0.003 & 0.040 & 0.93 & 61.5 & 0.84\\
+Fan detection & 0.003 & 0.069 & 1.03 & 78.1 & 1.12\\
+Peel detection & 0.007 & 0.16 & 1.40 & 40.7 & 0.50\\
+Cycle search & 0.011 & 0.15 & 2.18 & 128.0 & not run$^{a}$\\
+Clustering & 0.002 & 0.021 & 0.51 & 25.4 & 0.40\\
+Weighted path & 0.001 & 0.008 & 0.20 & 8.8 & 1.39\\
+Maximum flow & 0.050 & 0.37 & 11.30 & 249.7 & failed$^{b}$\\
+Bridge matching & 0.002 & 0.15 & 22.32 & 93.9 & 165.0\\
+Evidence manifest & 0.011 & 0.082 & 0.83 & 30.3 & 0.87\\
+\bottomrule
+\multicolumn{6}{@{}l}{$^{a}$114\,s at 20,000 transfers. $^{b}$Solver error from 1,000 transfers.}
+\end{tabular}
+\end{table}
+
+\subsection{Validation on Real Data}\label{sec:real}
+BybitML \cite{fu2026flow} covers 14 days after the 2025 Bybit theft with 2,616,736 Ethereum transfers (199,518 labelled as laundering) and 134,280 Bitcoin transfers (31,176), using Elliptic laundering tags and Arkham normal tags. Without prices, the Ethereum test uses only native ETH (915,100 transfers), omitting 73\% of the labelled Ethereum laundering transfers. No threshold was tuned.
+
+\begin{table}[t]
+\centering
+\caption{BybitML Ethereum: Laundering Wallets Reached From the Theft (\%)}
+\label{tab:realtaint}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Method & Hops & Prec. & Rec. & F1 & FPR\\
+\midrule
+Reachability, time ignored & 6 & 87.5 & 97.6 & 92.3 & 11.7\\
+Haircut, any amount & 6 & 88.3 & 96.7 & 92.3 & 10.8\\
+Haircut, $\ge1$ ETH & 3 & 99.6 & 51.7 & 68.1 & 0.2\\
+Haircut, $\ge1$ ETH (default) & 6 & 96.2 & 84.6 & 90.0 & 2.8\\
+Haircut, $\ge1$ ETH & 15 & 96.2 & 87.0 & 91.4 & 2.9\\
+FIFO, any amount & 6 & 89.4 & 89.9 & 89.7 & 9.0\\
+FIFO, $\ge1$ ETH (default) & 6 & 96.4 & 83.5 & 89.5 & 2.7\\
+Previous haircut, $\ge1$ ETH & 6 & 96.2 & 84.7 & 90.1 & 2.8\\
+Previous FIFO, $\ge1$ ETH & 6 & 96.4 & 83.4 & 89.4 & 2.6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{Taint.} Seeded with the 401,347 ETH taken from the exchange's wallet, each of 26,261 addresses was flagged or not; 12,007 carry the laundering label (Table~\ref{tab:realtaint}). Previous and revised versions differ by under 0.6 points on every measure at all 90 settings, so there was no gain. Time-agnostic reachability had a higher F1-score (92.3\% against 90.0\% at default settings) but about four times the FPR.
+
+\begin{table}[t]
+\centering
+\caption{BybitML: Transfers Covered by Pattern Matches (\%), Previous (P.) and Revised (R.). Laundering Share of All Transfers: Ethereum 5.8\%, Bitcoin 27.6\%}
+\label{tab:realmotif}
+\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+ & & \multicolumn{3}{c}{Ethereum (ETH)} & \multicolumn{3}{c}{Bitcoin}\\
+\cmidrule(lr){3-5}\cmidrule(l){6-8}
+Detector & Ver. & Prec. & Rec. & FPR & Prec. & Rec. & FPR\\
+\midrule
+Fan & P. & 88.7 & 11.4 & 0.09 & 62.0 & 0.23 & 0.05\\
+ & R. & 95.2 & 12.9 & 0.04 & 55.5 & 0.28 & 0.09\\
+Peel chain & P. & 2.4 & 3.8 & 9.59 & 74.3 & 2.08 & 0.28\\
+ & R. & 1.2 & 1.6 & 7.87 & 91.5 & 1.66 & 0.06\\
+Cycle & P. & 8.0 & 1.1 & 0.77 & 22.0 & 0.16 & 0.22\\
+ & R. & 0.4 & 0.2 & 3.40 & 15.2 & 0.15 & 0.33\\
+Any of the three & P. & 8.5 & 15.6 & 10.31 & 63.4 & 2.47 & 0.54\\
+ & R. & 7.6 & 14.5 & 10.81 & 63.2 & 2.09 & 0.46\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{Patterns.} Detectors ran per day; a transfer is flagged if any match cites it (Table~\ref{tab:realmotif}). Coverage was small for all. Fan detection improved on Ethereum and was mixed on Bitcoin. Synthetic gains did not carry over for cycles or Ethereum peel chains: recall fell for peel chains and cycles on both chains, and precision rose only for Bitcoin peel chains. The revised Ethereum peel and cycle matches held laundering less often than a random transfer, and the cycle search hit its cap on 11 of 14 days.
+
+\emph{Run time.} The revised peel and cycle searches initially did not finish on wallets with thousands of transfers; indexing fixed this with identical output on random graphs. The slowest Ethereum day then took 436\,s and 179\,s. The revised path search exhausted memory on the first two days (about 104,000 transfers), an open defect.
+
+\subsection{Discussion and Limitations}
+Most synthetic gains came from information the old rules discarded: time order, all cycle starts, bridge identifiers and later behaviour. Higher recall can raise false alarms, so entity labels and human review remain necessary. The generators and revised rules were designed together, class proportions are artificial, and no confidence intervals were computed. The real labels may themselves derive from tracing the theft, only 167 addresses occur in both classes, which flatters reachability, and this is one incident. The authors' 97.2\% transaction-level F1 with a trained model \cite{fu2026flow} is a different task. Clustering, bridges, risk and attribution lack real-data tests. No live provider data, Neo4j instance or deployed system was evaluated; one analysis page shows placeholder results, and the attribution value term still uses path cost. Mixers and custodial accounts remain unresolved. Use against real persons requires legal authority and human review.
+
+\section*{Conclusion}
+\tx{} combines tracing, pattern detection, taint, explainable scoring and verifiable export in one prototype. The revisions raised synthetic F1-scores, made the risk score monotone and matched identified bridge transfers without error. On real data, taint found most labelled wallets without improving on the previous version, while Ethereum peel and cycle matches were not informative. Priorities are better pattern discrimination on real data, a memory-bounded path search, live graph execution, bridge-event decoding, trusted time-stamping, per-case authorisation and calibration.
+
+\renewcommand{\IEEEbibitemsep}{0pt plus 0.2pt}
+\begin{thebibliography}{00}
+\bibitem{chainalysis2026} Chainalysis, ``2026 crypto crime report introduction,'' 2026. [Online]. Available: \url{https://www.chainalysis.com/blog/2026-crypto-crime-report-introduction/}
+\bibitem{fatf2021} Financial Action Task Force, ``Updated guidance for a risk-based approach to virtual assets and virtual asset service providers,'' FATF, Paris, France, Oct. 2021.
+\bibitem{li2022} S. Li, G. Gou, C. Liu, C. Hou, Z. Li, and G. Xiong, ``TTAGN: Temporal transaction aggregation graph network for Ethereum phishing scams detection,'' in \emph{Proc. ACM Web Conf. (WWW)}, 2022, arXiv:2204.13442.
+\bibitem{wu2026} C. Wu, J. Chen, S. Lin, H. Li, and Z. Zhao, ``Phishing detection in Ethereum via temporal graph contrastive learning,'' 2026, arXiv:2605.01207.
+\bibitem{fu2026flow} Q. Fu \emph{et al.}, ``FlowShield: Cryptocurrency anti-money laundering with transaction semantics parsing and fund flow tracking,'' 2026, arXiv:2608.17355.
+\bibitem{lin2024} D. Lin \emph{et al.}, ``CONNECTOR: Enhancing the traceability of decentralized bridge applications via automatic cross-chain transaction association,'' 2024, arXiv:2409.04937.
+\bibitem{lin2025} D. Lin \emph{et al.}, ``Track and trace: Automatically uncovering cross-chain transactions in the multi-blockchain ecosystems,'' 2025, arXiv:2504.01822.
+\bibitem{xing2026} H. Xing, G. Jin, B. Fu, Y. Li, B. Niu, and X. Fan, ``Tracing money laundering across DeFi, bridges, and mixers on Ethereum,'' 2026, arXiv:2610.32210.
+\bibitem{fu2026mix} Q. Fu \emph{et al.}, ``MixGuard: Towards detecting and understanding mixer laundering on Ethereum,'' 2026, arXiv:2609.27807.
+\bibitem{lorenz2020} J. Lorenz, M. I. Silva, D. Apar\'icio, J. T. Ascens\~ao, and P. Bizarro, ``Machine learning methods to detect money laundering in the Bitcoin blockchain in the presence of label scarcity,'' in \emph{Proc. 1st ACM Int. Conf. AI in Finance (ICAIF)}, 2020.
+\bibitem{alghuried2026} A. Alghuried and D. Mohaisen, ``Phishing in wonderland: Evaluating learning-based Ethereum phishing transaction detection and pitfalls,'' in \emph{Proc. Network and Distributed System Security Symp. (NDSS)}, 2026.
+\bibitem{meiklejohn2013} S. Meiklejohn \emph{et al.}, ``A fistful of bitcoins: Characterizing payments among men with no names,'' in \emph{Proc. ACM Internet Measurement Conf. (IMC)}, 2013.
+\bibitem{victor2020} F. Victor, ``Address clustering heuristics for Ethereum,'' in \emph{Financial Cryptography and Data Security}, LNCS vol. 12059. Springer, 2020, pp. 617--633.
+\bibitem{moser2014} M. M\"oser, R. B\"ohme, and D. Breuker, ``Towards risk scoring of Bitcoin transactions,'' in \emph{Financial Cryptography and Data Security Workshops}, LNCS vol. 8438. Springer, 2014, pp. 16--32.
+\bibitem{anderson2018} R. Anderson, I. Shumailov, M. Ahmed, and A. Rietmann, ``Bitcoin redux,'' in \emph{Proc. Workshop on the Economics of Information Security (WEIS)}, 2018.
+\bibitem{yousaf2019} H. Yousaf, G. Kappos, and S. Meiklejohn, ``Tracing transactions across cryptocurrency ledgers,'' in \emph{Proc. 28th USENIX Security Symp.}, 2019, pp. 837--850.
+\bibitem{zheng2026} H. Zheng, Q. Fu, J. Liu, Q. Wang, W. Wang, and T. H. Yuen, ``SoK: Cross-chain transaction identification and matching,'' 2026, arXiv:2608.17532.
+\bibitem{weber2019} M. Weber \emph{et al.}, ``Anti-money laundering in Bitcoin: Experimenting with graph convolutional networks for financial forensics,'' in \emph{KDD Workshop on Anomaly Detection in Finance}, 2019, arXiv:1908.02591.
+\bibitem{elmougy2023} Y. Elmougy and L. Liu, ``Demystifying fraudulent transactions and illicit nodes in the Bitcoin network for financial forensics,'' in \emph{Proc. 29th ACM SIGKDD Conf. Knowledge Discovery and Data Mining (KDD)}, 2023, pp. 3979--3990.
+\bibitem{bellei2024} C. Bellei \emph{et al.}, ``The shape of money laundering: Subgraph representation learning on the blockchain with the Elliptic2 dataset,'' 2024, arXiv:2404.19109.
+\bibitem{wu2022} J. Wu \emph{et al.}, ``Who are the phishers? Phishing scam detection on Ethereum via network embedding,'' \emph{IEEE Trans. Syst., Man, Cybern., Syst.}, vol. 52, no. 2, pp. 1156--1166, 2022.
+\bibitem{shi2025} J. Shi, C. Duan, H. Lei, and L. Wang, ``Real-CATS: A practical training ground for emerging research on cryptocurrency cybercrime detection,'' 2025, arXiv:2501.15553.
+\bibitem{fu2026bench} Q. Fu \emph{et al.}, ``AMLBench: A real-incident benchmark for agentic blockchain anti-money laundering,'' 2026, arXiv:2611.02530.
+\bibitem{paranjape2017} A. Paranjape, A. R. Benson, and J. Leskovec, ``Motifs in temporal networks,'' in \emph{Proc. 10th ACM Int. Conf. Web Search and Data Mining (WSDM)}, 2017, pp. 601--610.
+\bibitem{cordella2004} L. P. Cordella, P. Foggia, C. Sansone, and M. Vento, ``A (sub)graph isomorphism algorithm for matching large graphs,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. 26, no. 10, pp. 1367--1372, 2004.
+\bibitem{hagberg2008} A. A. Hagberg, D. A. Schult, and P. J. Swart, ``Exploring network structure, dynamics, and function using NetworkX,'' in \emph{Proc. 7th Python in Science Conf. (SciPy)}, 2008, pp. 11--15.
+\bibitem{rfc6962} B. Laurie, A. Langley, and E. Kasper, ``Certificate transparency,'' RFC 6962, Jun. 2013.
+\bibitem{tutela2022} M. Wu \emph{et al.}, ``Tutela: An open-source tool for assessing user-privacy on Ethereum and Tornado Cash,'' 2022, arXiv:2201.06811.
+\bibitem{goldberg1988} A. V. Goldberg and R. E. Tarjan, ``A new approach to the maximum-flow problem,'' \emph{J. ACM}, vol. 35, no. 4, pp. 921--940, 1988.
+\bibitem{tarjan1975} R. E. Tarjan, ``Efficiency of a good but not linear set union algorithm,'' \emph{J. ACM}, vol. 22, no. 2, pp. 215--225, 1975.
+\bibitem{fips1804} NIST, ``Secure hash standard (SHS),'' FIPS PUB 180-4, Aug. 2015.
+\bibitem{voight2012} F. Voight, ``Full disclosure: CVE-2012-2459 (block merkle calculation exploit),'' Bitcoin development mailing list, Aug. 2012.
+\bibitem{rfc3161} C. Adams, P. Cain, D. Pinkas, and R. Zuccherato, ``Internet X.509 public key infrastructure time-stamp protocol (TSP),'' RFC 3161, Aug. 2001.
+\bibitem{bsa2023} Government of India, ``The Bharatiya Sakshya Adhiniyam, 2023,'' Act No. 47 of 2023.
+\end{thebibliography}
+
+\end{document}
